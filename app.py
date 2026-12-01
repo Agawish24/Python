@@ -408,7 +408,7 @@ def monte_carlo():
                 return jsonify({'error': 'variable names must be non-empty and unique'}), 400
             names.add(name)
             distribution = var.get('distribution', 'normal')
-            if distribution not in allowed_distributions:
+            if not isinstance(distribution, str) or distribution not in allowed_distributions:
                 return jsonify({'error': f'Unsupported distribution for {name}'}), 400
             try:
                 base = float(var.get('baseValue', 1))

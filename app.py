@@ -1787,90 +1787,135 @@ def benchmark():
 def causal():
     try:
         from sklearn.linear_model import LinearRegression
-        body = request.get_json() or {}
+        body = request.get_json()
         rows = body.get('rows', [])
-        treatment_col = body.get('treatment_col', '')
-        outcome_col = body.get('outcome_col', '')
+        treatment_col = body.get('treatment_col')
+        outcome_col = body.get('outcome_col')
         control_cols = body.get('control_cols', [])
 
+        if not isinstance(rows, list) or not rows or any(not isinstance(row, dict) for row in rows):
+            return jsonify({'error': 'rows must be a non-empty array of objects'}), 400
+        if not isinstance(treatment_col, str) or not isinstance(outcome_col, str):
+            return jsonify({'error': 'treatment_col and outcome_col are required'}), 400
         df = pd.DataFrame(rows)
-        ok, err = validate_df(df, min_rows=20, context='causal')
-        if not ok:
-            return jsonify({'error': err}), 400
-        if treatment_col not in df.columns:
-            return jsonify({'error': f'Treatment column "{treatment_col}" not found'}), 400
-        if outcome_col not in df.columns:
-            return jsonify({'error': f'Outcome column "{outcome_col}" not found'}), 400
+        if treatment_col not in df.columns or outcome_col not in df.columns:
+            return jsonify({'error': 'Treatment and outcome columns must exist in the data'}), 400
+        if not isinstance(control_cols, list) or any(not isinstance(col, str) for col in control_cols):
+            return jsonify({'error': 'control_cols must be an array of column names'}), 400
+        if len(control_cols) != len(set(control_cols)):
+            return jsonify({'error': 'control_cols must not contain duplicates'}), 400
+        if treatment_col in control_cols or outcome_col in control_cols:
+            return jsonify({'error': 'Treatment and outcome columns cannot be controls'}), 400
+        missing_controls = [col for col in control_cols if col not in df.columns]
+        if missing_controls:
+            return jsonify({'error': f'Unknown control column(s): {", ".join(missing_controls)}'}), 400
 
-        df = df.dropna(subset=[treatment_col, outcome_col]).copy()
-        if not control_cols:
-            control_cols = [c for c in df.columns if c not in [treatment_col, outcome_col]]
-        control_cols = [c for c in control_cols if c in df.columns]
+        df[treatment_col] = pd.to_numeric(df[treatment_col], errors='coerce')
+        df[outcome_col] = pd.to_numeric(df[outcome_col], errors='coerce')
+        df = df.replace([np.inf, -np.inf], np.nan).dropna(subset=[treatment_col, outcome_col]).copy()
+        treatment_values = set(df[treatment_col].unique().tolist())
+        if treatment_values != {0, 1}:
+            return jsonify({'error': 'Treatment must be binary and encoded as 0 (control) and 1 (treated); continuous treatments are not median-split'}), 400
+        if len(df) < 20:
+            return jsonify({'error': 'Need at least 20 complete rows for the analysis'}), 400
 
-        t_vals = pd.to_numeric(df[treatment_col], errors='coerce').fillna(0)
-        if t_vals.nunique() <= 1:
-            return jsonify({'error': f'Treatment column "{treatment_col}" has no variation (all values are identical). Cannot perform causal inference.'}), 400
-        T = (t_vals > t_vals.median()).astype(int).values
-        Y = pd.to_numeric(df[outcome_col], errors='coerce').fillna(0).values
+        T = df[treatment_col].astype(int).to_numpy()
+        Y = df[outcome_col].astype(float).to_numpy()
+        t_mask = T == 1
+        c_mask = T == 0
+        if t_mask.sum() < 5 or c_mask.sum() < 5:
+            return jsonify({'error': 'Need at least 5 treated and 5 control observations'}), 400
+        naive_ate = float(Y[t_mask].mean() - Y[c_mask].mean())
 
-        t_mask = T == 1; c_mask = T == 0
-        naive_ate = round(float(Y[t_mask].mean() - Y[c_mask].mean()), 4) if t_mask.sum() > 0 and c_mask.sum() > 0 else 0.0
-
-        ipw_ate, reg_ate = naive_ate, naive_ate
+        ipw_ate = None
+        reg_ate = None
         if control_cols:
             Xc = df[control_cols].copy()
-            for col in Xc.select_dtypes(include='object').columns:
-                Xc[col] = LabelEncoder().fit_transform(Xc[col].astype(str))
-            Xc = Xc.fillna(Xc.mean(numeric_only=True)).fillna(0).values
-            try:
-                prop = LogisticRegression(max_iter=200, random_state=42)
-                prop.fit(Xc, T)
-                ps = np.clip(prop.predict_proba(Xc)[:, 1], 0.05, 0.95)
-                w = T / ps - (1 - T) / (1 - ps)
-                ipw_ate = round(float((w * Y).mean()), 4)
-                Xf = np.column_stack([Xc, T.reshape(-1, 1)])
-                om = LinearRegression(); om.fit(Xf, Y)
-                Xt1 = np.column_stack([Xc, np.ones((len(Xc), 1))])
-                Xt0 = np.column_stack([Xc, np.zeros((len(Xc), 1))])
-                reg_ate = round(float((om.predict(Xt1) - om.predict(Xt0)).mean()), 4)
-            except Exception:
-                pass
+            Xc = pd.get_dummies(Xc, drop_first=True, dtype=float)
+            for col in Xc.columns:
+                Xc[col] = pd.to_numeric(Xc[col], errors='coerce')
+                median = Xc[col].median()
+                Xc[col] = Xc[col].fillna(0 if pd.isna(median) else median)
+            Xc = Xc.replace([np.inf, -np.inf], np.nan).fillna(0)
+            if Xc.shape[1] == 0:
+                return jsonify({'error': 'Selected controls do not provide usable variation'}), 400
 
-        boot = []
+            prop = LogisticRegression(max_iter=500, random_state=42)
+            prop.fit(Xc, T)
+            ps = np.clip(prop.predict_proba(Xc)[:, 1], 0.05, 0.95)
+            treated_weights = t_mask / ps
+            control_weights = c_mask / (1 - ps)
+            mu_treated = float(np.sum(treated_weights * Y) / np.sum(treated_weights))
+            mu_control = float(np.sum(control_weights * Y) / np.sum(control_weights))
+            ipw_ate = mu_treated - mu_control
+
+            Xf = np.column_stack([Xc.to_numpy(dtype=float), T.reshape(-1, 1)])
+            outcome_model = LinearRegression()
+            outcome_model.fit(Xf, Y)
+            X1 = np.column_stack([Xc.to_numpy(dtype=float), np.ones(len(Xc))])
+            X0 = np.column_stack([Xc.to_numpy(dtype=float), np.zeros(len(Xc))])
+            reg_ate = float(np.mean(outcome_model.predict(X1) - outcome_model.predict(X0)))
+
+        rng = np.random.default_rng(42)
+        bootstrap_differences = []
         for _ in range(300):
-            idx = np.random.choice(len(df), len(df), replace=True)
-            tb, yb = T[idx], Y[idx]
-            if tb.sum() > 0 and (1 - tb).sum() > 0:
-                boot.append(yb[tb == 1].mean() - yb[tb == 0].mean())
-        ci_low = round(float(np.percentile(boot, 2.5)), 4) if boot else naive_ate
-        ci_high = round(float(np.percentile(boot, 97.5)), 4) if boot else naive_ate
+            idx = rng.choice(len(df), len(df), replace=True)
+            sampled_t = T[idx]
+            sampled_y = Y[idx]
+            if np.any(sampled_t == 1) and np.any(sampled_t == 0):
+                bootstrap_differences.append(
+                    float(sampled_y[sampled_t == 1].mean() - sampled_y[sampled_t == 0].mean())
+                )
+        ci_low = float(np.percentile(bootstrap_differences, 2.5)) if bootstrap_differences else naive_ate
+        ci_high = float(np.percentile(bootstrap_differences, 97.5)) if bootstrap_differences else naive_ate
 
         cov_balance = []
         for col in control_cols[:8]:
-            if col in df.columns:
-                vals = pd.to_numeric(df[col], errors='coerce').fillna(0).values
-                tm, cm = float(vals[t_mask].mean()), float(vals[c_mask].mean())
-                psd = float(vals.std()) if vals.std() > 0 else 1
+            if pd.api.types.is_numeric_dtype(df[col]):
+                vals = pd.to_numeric(df[col], errors='coerce').to_numpy(dtype=float)
+                treated_mean = float(np.nanmean(vals[t_mask]))
+                control_mean = float(np.nanmean(vals[c_mask]))
+                pooled_std = float(np.nanstd(vals))
+                std_diff = (treated_mean - control_mean) / pooled_std if pooled_std > 0 else 0.0
                 cov_balance.append({
-                    'covariate': col, 'treated_mean': round(tm, 4), 'control_mean': round(cm, 4),
-                    'std_diff': round((tm - cm) / psd, 4), 'balanced': abs((tm - cm) / psd) < 0.1,
+                    'covariate': col,
+                    'treated_mean': round(treated_mean, 4),
+                    'control_mean': round(control_mean, 4),
+                    'std_diff': round(std_diff, 4),
+                    'balanced': abs(std_diff) < 0.1,
                 })
 
         direction = 'positive' if naive_ate > 0 else ('negative' if naive_ate < 0 else 'neutral')
-        interp = (f'Estimated causal effect of "{treatment_col}" on "{outcome_col}": {naive_ate:+.4f} (IPW: {ipw_ate:+.4f}, Regression: {reg_ate:+.4f}). '
-                  f'95% CI: [{ci_low:.4f}, {ci_high:.4f}]. Effect is {direction}.')
+        interp = (
+            f'Observed treated-versus-control outcome difference: {naive_ate:+.4f}. '
+            f'Unadjusted 95% bootstrap interval: [{ci_low:.4f}, {ci_high:.4f}]. '
+            'These are observational estimates and do not establish causation; causal interpretation '
+            'requires defensible treatment assignment, no important unmeasured confounding, and model assumptions.'
+        )
 
         return jsonify({
-            'treatment_col': treatment_col, 'outcome_col': outcome_col,
-            'n_treated': int(t_mask.sum()), 'n_control': int(c_mask.sum()),
-            'ate_estimates': {'naive_ate': naive_ate, 'ipw_ate': ipw_ate, 'regression_ate': reg_ate},
-            'confidence_interval': {'lower': ci_low, 'upper': ci_high, 'level': 0.95},
+            'treatment_col': treatment_col,
+            'outcome_col': outcome_col,
+            'n_treated': int(t_mask.sum()),
+            'n_control': int(c_mask.sum()),
+            'ate_estimates': {
+                'naive_ate': round(naive_ate, 4),
+                'ipw_ate': round(ipw_ate, 4) if ipw_ate is not None else None,
+                'regression_ate': round(reg_ate, 4) if reg_ate is not None else None,
+            },
+            'confidence_interval': {
+                'lower': round(ci_low, 4),
+                'upper': round(ci_high, 4),
+                'level': 0.95,
+                'method': 'bootstrap for unadjusted treated-control difference',
+            },
             'effect_direction': direction,
             'covariate_balance': cov_balance,
             'interpretation': interp,
+            'causal_claim_warning': 'Associations and adjusted estimates are not proof of causation.',
         })
-    except Exception as e:
-        logger.exception('causal error')
+    except Exception:
+        logger.exception('causal analysis error')
         return jsonify({'error': 'Internal server error'}), 500
 
 

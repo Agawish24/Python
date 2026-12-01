@@ -472,7 +472,7 @@ def monte_carlo():
             hi    = float(var.get('max', base * (1 + unc)))
 
             if dist == 'normal':
-                sigma = base * unc if unc <= 1 else unc
+                sigma = abs(base) * unc if unc <= 1 else unc
                 samples = rng.normal(base, max(sigma, 1e-9), iterations)
             elif dist == 'uniform':
                 samples = rng.uniform(lo, hi, iterations)
@@ -513,7 +513,7 @@ def monte_carlo():
             base   = float(var.get('baseValue', 1))
             unc    = float(var.get('uncertainty', 0.1))
             weight = float(var.get('weight', 1))
-            delta  = base * unc
+            delta  = abs(base) * unc
 
             low_val  = (base_composite - delta * weight)
             high_val = (base_composite + delta * weight)
@@ -545,7 +545,7 @@ def monte_carlo():
 
         # ── Confidence bands ──────────────────────────────────────────────
         pct_values = {str(p): round(float(np.percentile(composite_arr, p)), 4) for p in PERCENTILES}
-        prob_above_baseline = float(np.mean(composite_arr > baseline_value)) if baseline_value else None
+        prob_above_baseline = float(np.mean(composite_arr > baseline_value))
 
         return jsonify({
             'iterations':           iterations,

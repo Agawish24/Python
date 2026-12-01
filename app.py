@@ -1647,6 +1647,21 @@ def synthetic_generate():
             dist = spec.get('distribution') or p.get('distribution', 'uniform')
 
             if dtype in ('numeric', 'integer', 'float'):
+                if dist not in ('normal', 'poisson', 'exponential', 'uniform'):
+                    return jsonify({'error': f'Unsupported numeric distribution for {name}'}), 400
+                try:
+                    numeric_params = [
+                        float(p.get('mean', 0)), float(p.get('std', 1)),
+                        float(p.get('lambda', 5)), float(p.get('scale', 1)),
+                        float(p.get('min', 0)), float(p.get('max', 100)),
+                    ]
+                except (TypeError, ValueError, OverflowError):
+                    return jsonify({'error': f'numeric parameters for {name} must be valid numbers'}), 400
+                mean, std, poisson_lambda, scale, min_value, max_value = numeric_params
+                if not all(np.isfinite(value) for value in numeric_params):
+                    return jsonify({'error': f'numeric parameters for {name} must be finite'}), 400
+                if std <= 0 or poisson_lambda < 0 or scale <= 0 or min_value >= max_value:
+                    return jsonify({'error': f'numeric parameters for {name} are outside valid ranges'}), 400
                 if dist == 'normal':
                     data = rng.normal(p.get('mean', 0), p.get('std', 1), n_rows)
                 elif dist == 'poisson':

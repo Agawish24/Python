@@ -6,6 +6,7 @@ Each error: { type, line, language, message, fix }
 """
 
 import re
+import ast
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -349,6 +350,23 @@ def _count_paren_depth(s):
 
 def check_python(code):
     errors = []
+
+    # ── Actual Python syntax validation via ast.parse() ─────────────────────
+    # This catches real syntax errors (indentation, unclosed brackets,
+    # invalid tokens, missing colons, etc.) far more reliably than regex.
+    try:
+        ast.parse(code)
+    except SyntaxError as e:
+        errors.append(_err(e.lineno or 1, 'python',
+            f'Syntax error: {e.msg}',
+            f'Fix the syntax at line {e.lineno}: {e.text.strip() if e.text else ""}'))
+        return errors
+    except (ValueError, TypeError) as e:
+        errors.append(_err(1, 'python',
+            f'Unable to parse Python code: {e}',
+            'Check the code for invalid characters or encoding issues'))
+        return errors
+
     raw_lines = _lines(code)
 
     in_async_func = False

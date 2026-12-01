@@ -138,7 +138,8 @@ def regression():
 
         return jsonify(result)
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        logger.exception('regression error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 @app.route('/analytics/clustering', methods=['POST'])
 def clustering():
@@ -181,7 +182,8 @@ def clustering():
             'inertia': float(model.inertia_) if hasattr(model, 'inertia_') else None
         })
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        logger.exception('clustering error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 @app.route('/analytics/classification', methods=['POST'])
 def classification():
@@ -229,7 +231,8 @@ def classification():
 
         return jsonify(result)
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        logger.exception('classification error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 @app.route('/analytics/forecast', methods=['POST'])
 def forecast():
@@ -273,7 +276,8 @@ def forecast():
             'periods': periods
         })
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        logger.exception('forecast error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 @app.route('/analytics/outliers', methods=['POST'])
 def outliers():
@@ -310,7 +314,8 @@ def outliers():
             'sample': df_result.head(200).to_dict(orient='records')
         })
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        logger.exception('outliers error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 @app.route('/monte-carlo', methods=['POST'])
 def monte_carlo():
@@ -433,6 +438,8 @@ def monte_carlo():
     except Exception as e:
         logger.exception('monte-carlo error')
         return jsonify({'error': 'Internal server error'}), 500
+
+@app.route('/prophet-forecast', methods=['POST'])
 def prophet_forecast():
     try:
         from prophet import Prophet
@@ -591,7 +598,8 @@ def prescriptive():
             'rows_used': len(df_clean),
         })
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        logger.exception('prescriptive error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 
 @app.route('/root-cause', methods=['POST'])
@@ -671,7 +679,8 @@ def root_cause():
             },
         })
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        logger.exception('root-cause error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 
 @app.route('/automl', methods=['POST'])
@@ -870,7 +879,8 @@ def anomaly_stream():
             'window': window,
         })
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        logger.exception('anomaly-stream error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 
 @app.route('/geo-cluster', methods=['POST'])
@@ -925,7 +935,8 @@ def geo_cluster():
             'points': labeled_points,
         })
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        logger.exception('geo-cluster error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 
 @app.route('/pivot-compute', methods=['POST'])
@@ -976,10 +987,11 @@ def pivot_compute():
             'groupBy': valid_cols,
             'valueField': value_field,
             'aggregation': agg,
-            'rowCount': len(result_rows)
+            'rowCount': len(result_rows),
         })
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        logger.exception('pivot-compute error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 
 @app.route('/anomaly/multi-method', methods=['POST'])
@@ -1539,8 +1551,8 @@ def synthetic_generate():
 
         return jsonify({'rows': rows, 'n_rows': n_rows, 'schema': schema, 'stats': stats, 'template': template})
     except Exception as e:
-        import traceback
-        return jsonify({'error': str(e), 'trace': traceback.format_exc()}), 500
+        logger.exception('synthetic-generate error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 
 # ── Model Performance Benchmark ───────────────────────────────────────────────
@@ -1628,8 +1640,8 @@ def benchmark():
             'task_type': task_type, 'n_rows': len(df), 'n_features': len(feature_cols), 'metric': scoring,
         })
     except Exception as e:
-        import traceback
-        return jsonify({'error': str(e), 'trace': traceback.format_exc()}), 500
+        logger.exception('benchmark error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 
 # ── Causal Inference (ATE via IPW + regression) ───────────────────────────────

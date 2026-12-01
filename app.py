@@ -1,4 +1,5 @@
 from flask import Flask, request, jsonify, g
+import hmac
 from flask_cors import CORS
 import pandas as pd
 import numpy as np
@@ -21,6 +22,7 @@ logging.basicConfig(
 logger = logging.getLogger('python-analytics')
 
 app = Flask(__name__)
+app.config['MAX_CONTENT_LENGTH'] = 10 * 1024 * 1024  # 10 MiB request limit
 _cors_origins = [o for o in _os.environ.get('CORS_ORIGINS', '').split(',') if o.strip()]
 CORS(app, origins=_cors_origins if _cors_origins else False, supports_credentials=True)
 
@@ -40,6 +42,23 @@ def log_request(response):
     response.headers['X-Duration-Ms'] = str(duration_ms)
     return response
 
+@app.errorhandler(413)
+def request_too_large(_error):
+    return jsonify({'error': 'Request body exceeds the 10 MiB limit'}), 413
+
+@app.before_request
+def validate_json_post():
+    # Every POST endpoint in this service consumes JSON; reject form/multipart
+    # and malformed/non-object payloads before endpoint code dereferences them.
+    if request.method != 'POST':
+        return None
+    if not request.is_json:
+        return jsonify({'error': 'Content-Type must be application/json'}), 415
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({'error': 'JSON request body must be an object'}), 400
+    return None
+
 @app.before_request
 def verify_internal_key():
     if request.path in ('/health', '/') or request.method == 'OPTIONS':
@@ -47,7 +66,7 @@ def verify_internal_key():
     if not _PYTHON_API_KEY:
         return jsonify({'error': 'Service authentication not configured — set PYTHON_SERVICE_API_KEY'}), 503
     incoming = request.headers.get('X-API-Key', '')
-    if incoming != _PYTHON_API_KEY:
+    if not hmac.compare_digest(incoming, _PYTHON_API_KEY):
         return jsonify({'error': 'Unauthorized — missing or invalid X-API-Key'}), 401
     return None
 

@@ -5,6 +5,7 @@ Exposed as POST /check-syntax  { language, code } → { errors: [...] }
 Each error: { type, line, language, message, fix }
 """
 
+import ast
 import re
 
 
@@ -348,6 +349,20 @@ def _count_paren_depth(s):
 
 
 def check_python(code):
+    # Python's parser is the source of truth for syntax validity. The checks
+    # below remain supplementary style/semantic heuristics only.
+    try:
+        ast.parse(code)
+    except SyntaxError as exc:
+        line = exc.lineno or 1
+        message = exc.msg or 'Invalid Python syntax'
+        return [_err(
+            line,
+            'python',
+            f'Line {line}: Python syntax error — {message}',
+            'Correct the Python syntax at the reported line and check surrounding indentation, brackets, and colons.',
+        )]
+
     errors = []
     raw_lines = _lines(code)
 

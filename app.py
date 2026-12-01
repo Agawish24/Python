@@ -21,9 +21,12 @@ logging.basicConfig(
 logger = logging.getLogger('python-analytics')
 
 app = Flask(__name__)
-CORS(app)
+_cors_origins = [o for o in _os.environ.get('CORS_ORIGINS', '').split(',') if o.strip()]
+CORS(app, origins=_cors_origins if _cors_origins else False, supports_credentials=True)
 
 _PYTHON_API_KEY = _os.environ.get('PYTHON_SERVICE_API_KEY')
+if not _PYTHON_API_KEY:
+    logger.warning('PYTHON_SERVICE_API_KEY not set — inter-service auth will be required. Set this env var in production.')
 
 @app.before_request
 def start_timer():
@@ -41,10 +44,11 @@ def log_request(response):
 def verify_internal_key():
     if request.path in ('/health', '/') or request.method == 'OPTIONS':
         return None
-    if _PYTHON_API_KEY:
-        incoming = request.headers.get('X-API-Key', '')
-        if incoming != _PYTHON_API_KEY:
-            return jsonify({'error': 'Unauthorized — missing or invalid X-API-Key'}), 401
+    if not _PYTHON_API_KEY:
+        return jsonify({'error': 'Service authentication not configured — set PYTHON_SERVICE_API_KEY'}), 503
+    incoming = request.headers.get('X-API-Key', '')
+    if incoming != _PYTHON_API_KEY:
+        return jsonify({'error': 'Unauthorized — missing or invalid X-API-Key'}), 401
     return None
 
 def validate_df(df, min_rows=2, required_numeric=0, context='endpoint'):
@@ -427,11 +431,8 @@ def monte_carlo():
             'samples':              [round(float(x), 4) for x in composite_arr[:200]],
         })
     except Exception as e:
-        import traceback
-        return jsonify({'error': str(e), 'trace': traceback.format_exc()}), 500
-
-
-@app.route('/prophet-forecast', methods=['POST'])
+        logger.exception('monte-carlo error')
+        return jsonify({'error': 'Internal server error'}), 500
 def prophet_forecast():
     try:
         from prophet import Prophet
@@ -824,8 +825,8 @@ def automl():
             'recommendation': f'Best: {best_model_name} ({scoring}={round(best_score, 3)}). {"Accuracy ≥0.8 is strong." if scoring=="accuracy" else "R² ≥0.7 is strong."}'
         })
     except Exception as e:
-        import traceback
-        return jsonify({'error': str(e), 'trace': traceback.format_exc()}), 500
+        logger.exception('automl error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 
 @app.route('/anomaly-stream', methods=['POST'])
@@ -1150,8 +1151,8 @@ def anomaly_multi_method():
             'numeric_cols': numeric_cols,
         })
     except Exception as e:
-        import traceback
-        return jsonify({'error': str(e), 'trace': traceback.format_exc()}), 500
+        logger.exception('anomaly/multi-method error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 
 @app.route('/check-syntax', methods=['POST'])
@@ -1166,8 +1167,8 @@ def check_syntax():
         errors = run_checks(language, code)
         return jsonify({'errors': errors, 'count': len(errors), 'language': language})
     except Exception as e:
-        import traceback
-        return jsonify({'error': str(e), 'trace': traceback.format_exc()}), 500
+        logger.exception('check-syntax error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 
 # ── Explainable AI (SHAP-style permutation importance) ────────────────────────
@@ -1279,8 +1280,8 @@ def explain():
             'n_rows': len(df),
         })
     except Exception as e:
-        import traceback
-        return jsonify({'error': str(e), 'trace': traceback.format_exc()}), 500
+        logger.exception('explain error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 
 # ── Bias & Fairness Checks ────────────────────────────────────────────────────
@@ -1376,8 +1377,8 @@ def bias_check():
             'n_rows': len(df),
         })
     except Exception as e:
-        import traceback
-        return jsonify({'error': str(e), 'trace': traceback.format_exc()}), 500
+        logger.exception('bias-check error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 
 # ── Synthetic Data Generator ──────────────────────────────────────────────────
@@ -1719,8 +1720,8 @@ def causal():
             'interpretation': interp,
         })
     except Exception as e:
-        import traceback
-        return jsonify({'error': str(e), 'trace': traceback.format_exc()}), 500
+        logger.exception('causal error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 
 if __name__ == '__main__':

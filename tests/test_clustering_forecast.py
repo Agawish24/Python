@@ -34,6 +34,13 @@ class ClusteringForecastValidationTests(unittest.TestCase):
         }, headers=self.headers)
         self.assertEqual(response.status_code, 400)
 
+
+    def test_outliers_rejects_unknown_feature(self):
+        response = self.client.post("/analytics/outliers", json={
+            "data": self.rows(), "features": ["missing"],
+        }, headers=self.headers)
+        self.assertEqual(response.status_code, 400)
+
     def test_forecast_rejects_periods_above_limit(self):
         response = self.client.post("/analytics/forecast", json={
             "data": [{"value": i} for i in range(10)],

@@ -16,6 +16,16 @@ class MonteCarloValidationTests(unittest.TestCase):
     def post(self, payload):
         return self.client.post("/monte-carlo", json=payload, headers=self.headers)
 
+
+    def test_zero_baseline_still_returns_probability(self):
+        response = self.post({
+            "baseline_value": 0,
+            "iterations": 100,
+            "variables": [{"name": "revenue", "baseValue": 100, "uncertainty": 0.1}],
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertIsInstance(response.get_json()["prob_above_baseline"], float)
+
     def test_rejects_iteration_count_below_minimum(self):
         response = self.post({
             "iterations": 99,

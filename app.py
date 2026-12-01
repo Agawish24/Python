@@ -981,22 +981,36 @@ def anomaly_stream():
     try:
         body = request.get_json()
         data = body.get('data', [])
-        threshold = float(body.get('threshold', 2.5))
-        window = int(body.get('window', 10))
+        try:
+            threshold = float(body.get('threshold', 2.5))
+            window = int(body.get('window', 10))
+        except (TypeError, ValueError, OverflowError):
+            return jsonify({'error': 'threshold and window must be valid numbers'}), 400
+        if not isinstance(data, list) or not 3 <= len(data) <= 50000:
+            return jsonify({'error': 'data must contain between 3 and 50000 numeric values'}), 400
+        if not np.isfinite(threshold) or threshold <= 0 or not 2 <= window <= 5000:
+            return jsonify({'error': 'threshold must be positive and window must be between 2 and 5000'}), 400
+        try:
+            series = np.asarray(data, dtype=float)
+        except (TypeError, ValueError, OverflowError):
+            return jsonify({'error': 'data must contain only numeric values'}), 400
+        if not np.isfinite(series).all():
+            return jsonify({'error': 'data values must be finite'}), 400
 
-        if not data:
-            return jsonify({'error': 'data array required'}), 400
-
-        series = np.array([float(x) for x in data], dtype=float)
         anomalies = []
         scores = []
 
         for i in range(len(series)):
+            # Score the current point against prior observations only to avoid
+            # diluting an anomaly by including it in its own baseline.
             start = max(0, i - window)
-            window_data = series[start:i + 1]
+            window_data = series[start:i]
+            if len(window_data) < 2:
+                scores.append(0.0)
+                continue
             mean = float(np.mean(window_data))
-            std = float(np.std(window_data)) if len(window_data) > 1 else 0.0
-            z = abs(series[i] - mean) / (std + 1e-9)
+            std = float(np.std(window_data))
+            z = abs(series[i] - mean) / max(std, 1e-9)
             scores.append(round(float(z), 4))
             if z > threshold:
                 anomalies.append({

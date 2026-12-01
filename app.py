@@ -486,6 +486,8 @@ def monte_carlo():
     except Exception as e:
         logger.exception('monte-carlo error')
         return jsonify({'error': 'Internal server error'}), 500
+
+@app.route('/prophet-forecast', methods=['POST'])
 def prophet_forecast():
     try:
         from prophet import Prophet

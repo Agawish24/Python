@@ -1026,19 +1026,38 @@ def geo_cluster():
     try:
         body = request.get_json()
         points = body.get('points', [])
-        n_clusters = int(body.get('n_clusters', 5))
         algorithm = body.get('algorithm', 'kmeans')
 
-        if not points:
-            return jsonify({'error': 'points array required'}), 400
-
-        coords = np.array([[p['lat'], p['lng']] for p in points], dtype=float)
+        if not isinstance(points, list) or not 2 <= len(points) <= 5000:
+            return jsonify({'error': 'points must contain between 2 and 5000 locations'}), 400
+        if algorithm not in ('kmeans', 'dbscan'):
+            return jsonify({'error': 'algorithm must be kmeans or dbscan'}), 400
+        if any(not isinstance(point, dict) or 'lat' not in point or 'lng' not in point for point in points):
+            return jsonify({'error': 'each point must contain numeric lat and lng values'}), 400
+        try:
+            coords = np.array([[float(point['lat']), float(point['lng'])] for point in points], dtype=float)
+        except (TypeError, ValueError, OverflowError):
+            return jsonify({'error': 'latitude and longitude must be valid numbers'}), 400
+        if not np.isfinite(coords).all() or (np.abs(coords[:, 0]) > 90).any() or (np.abs(coords[:, 1]) > 180).any():
+            return jsonify({'error': 'coordinates must be finite and within latitude/longitude ranges'}), 400
 
         if algorithm == 'dbscan':
-            eps = float(body.get('eps', 0.5))
-            model = DBSCAN(eps=eps, min_samples=3)
+            try:
+                eps = float(body.get('eps', 0.5))
+                min_samples = int(body.get('min_samples', 3))
+            except (TypeError, ValueError, OverflowError):
+                return jsonify({'error': 'eps and min_samples must be valid numbers'}), 400
+            if not np.isfinite(eps) or eps <= 0 or not 1 <= min_samples <= 1000:
+                return jsonify({'error': 'eps must be positive and min_samples must be between 1 and 1000'}), 400
+            model = DBSCAN(eps=eps, min_samples=min_samples)
         else:
-            model = KMeans(n_clusters=min(n_clusters, len(coords)), random_state=42, n_init=10)
+            try:
+                n_clusters = int(body.get('n_clusters', 5))
+            except (TypeError, ValueError, OverflowError):
+                return jsonify({'error': 'n_clusters must be an integer'}), 400
+            if not 2 <= n_clusters <= 50 or n_clusters > len(coords):
+                return jsonify({'error': 'n_clusters must be between 2 and 50 and no greater than the point count'}), 400
+            model = KMeans(n_clusters=n_clusters, random_state=42, n_init=10)
 
         labels = model.fit_predict(coords)
         unique_labels, counts = np.unique(labels, return_counts=True)

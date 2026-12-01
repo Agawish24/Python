@@ -227,8 +227,9 @@ def clustering():
             'sample_points': df_clean.head(200).to_dict(orient='records'),
             'inertia': float(model.inertia_) if hasattr(model, 'inertia_') else None
         })
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        logger.exception('Unhandled analytics endpoint error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 @app.route('/analytics/classification', methods=['POST'])
 def classification():
@@ -287,8 +288,9 @@ def classification():
             result['feature_importance'] = dict(zip(features, [round(float(c), 4) for c in model.feature_importances_]))
 
         return jsonify(result)
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        logger.exception('Unhandled analytics endpoint error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 @app.route('/analytics/forecast', methods=['POST'])
 def forecast():
@@ -331,8 +333,9 @@ def forecast():
             'forecast': forecast_list,
             'periods': periods
         })
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        logger.exception('Unhandled analytics endpoint error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 @app.route('/analytics/outliers', methods=['POST'])
 def outliers():
@@ -368,8 +371,9 @@ def outliers():
             'outlier_indices': outlier_indices[:100],
             'sample': df_result.head(200).to_dict(orient='records')
         })
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        logger.exception('Unhandled analytics endpoint error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 @app.route('/monte-carlo', methods=['POST'])
 def monte_carlo():
@@ -569,8 +573,9 @@ def prophet_forecast():
         })
     except ImportError:
         return jsonify({'error': 'Prophet not installed'}), 501
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        logger.exception('Unhandled analytics endpoint error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 
 @app.route('/prescriptive', methods=['POST'])
@@ -687,8 +692,9 @@ def prescriptive():
             'model': 'RandomForest',
             'rows_used': len(df_clean),
         })
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        logger.exception('Unhandled analytics endpoint error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 
 @app.route('/root-cause', methods=['POST'])
@@ -767,8 +773,9 @@ def root_cause():
                 'kurtosis': round(float(y.kurt()), 4),
             },
         })
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        logger.exception('Unhandled analytics endpoint error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 
 @app.route('/automl', methods=['POST'])
@@ -966,8 +973,9 @@ def anomaly_stream():
             'threshold': threshold,
             'window': window,
         })
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        logger.exception('Unhandled analytics endpoint error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 
 @app.route('/geo-cluster', methods=['POST'])
@@ -1021,8 +1029,9 @@ def geo_cluster():
             'clusters': clusters,
             'points': labeled_points,
         })
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        logger.exception('Unhandled analytics endpoint error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 
 @app.route('/pivot-compute', methods=['POST'])
@@ -1075,8 +1084,9 @@ def pivot_compute():
             'aggregation': agg,
             'rowCount': len(result_rows)
         })
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        logger.exception('Unhandled analytics endpoint error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 
 @app.route('/anomaly/multi-method', methods=['POST'])
@@ -1724,9 +1734,9 @@ def benchmark():
             'results': results, 'best_model': results[0]['model'] if results else None,
             'task_type': task_type, 'n_rows': len(df), 'n_features': len(feature_cols), 'metric': scoring,
         })
-    except Exception as e:
-        import traceback
-        return jsonify({'error': str(e), 'trace': traceback.format_exc()}), 500
+    except Exception:
+        logger.exception('Unhandled analytics endpoint error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 
 # ── Causal Inference (ATE via IPW + regression) ───────────────────────────────

@@ -4,7 +4,7 @@ This repository contains the standalone Python Flask service that provides the M
 
 ## Quick start (local)
 
-```bash
+```shell
 # Install dependencies
 pip install -r requirements.txt
 
@@ -12,13 +12,21 @@ pip install -r requirements.txt
 python app.py
 ```
 
-The service listens on port **8000** (configurable via the `PORT` env var). It exposes a simple health endpoint (`/health`) and the ML inference endpoint (`/predict`).
+## Environment Variables
+
+| Variable | Required | Default | Purpose |
+|----------|----------|---------|---------|
+| `PORT` | ❌ | `8000` | Port the service listens on |
+| `PYTHON_SERVICE_API_KEY` | ✅ | none | Shared secret for Node.js backend auth. Must match the value set on the Node backend. |
+| `CORS_ORIGINS` | ❌ | none | Comma-separated list of allowed CORS origins (e.g. `https://backend.railway.app`). If unset, CORS is restricted to no origins. |
 
 ## Deploy to Railway
 
 1. Create a new Railway project and connect this repository.
 2. Railway will detect the `Dockerfile` and build the image.
-3. No additional environment variables are required – the service runs out‑of‑the‑box.
+3. Set these environment variables in Railway (Settings → Variables):
+   - `PYTHON_SERVICE_API_KEY` — generate with `openssl rand -hex 32`
+   - `CORS_ORIGINS` — your Node backend URL (e.g. `https://your-backend.railway.app`)
 4. After the deployment finishes, Railway will give you a public URL, e.g. `https://<generated>.railway.app`.
 5. In the **Node.js** backend repository, set the environment variable `PYTHON_SERVICE_URL` to that URL so the two services can communicate.
 
@@ -30,4 +38,5 @@ The service listens on port **8000** (configurable via the `PORT` env var). It e
 - `checker.py` – Helper utilities used by the service (optional).
 
 ---
+
 Built with [Cloudroom](https://cloudroom.dev)

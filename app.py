@@ -1635,9 +1635,9 @@ def synthetic_generate():
                 stats[name] = dict(Counter(str(v) for v in vals).most_common(5))
 
         return jsonify({'rows': rows, 'n_rows': n_rows, 'schema': schema, 'stats': stats, 'template': template})
-    except Exception as e:
-        import traceback
-        return jsonify({'error': str(e), 'trace': traceback.format_exc()}), 500
+    except Exception:
+        logger.exception('Unhandled analytics endpoint error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 
 # ── Model Performance Benchmark ───────────────────────────────────────────────

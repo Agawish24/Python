@@ -1828,6 +1828,33 @@ def synthetic_generate():
             else:
                 col_data[name] = [f'{name}_{i}' for i in range(n_rows)]
 
+        # ── Enforce column relationships for synthetic templates ─────────────
+        # Sales: revenue = quantity × unit_price × (1 − discount), profit = revenue − cost
+        if template == 'sales' and all(c in col_data for c in ['quantity', 'unit_price', 'discount', 'revenue', 'cost', 'profit']):
+            for i in range(n_rows):
+                q = col_data['quantity'][i]
+                up = col_data['unit_price'][i]
+                disc = col_data['discount'][i]
+                if q is not None and up is not None and disc is not None:
+                    col_data['revenue'][i] = round(q * up * (1 - disc), 2)
+                    if col_data['cost'][i] is not None:
+                        col_data['profit'][i] = round(col_data['revenue'][i] - col_data['cost'][i], 2)
+
+        # Finance: high >= max(open, close), low <= min(open, close)
+        if template == 'finance' and all(c in col_data for c in ['open', 'high', 'low', 'close']):
+            for i in range(n_rows):
+                o = col_data['open'][i]
+                c = col_data['close'][i]
+                h = col_data['high'][i]
+                l = col_data['low'][i]
+                if o is not None and c is not None:
+                    mx = max(o, c)
+                    mn = min(o, c)
+                    if h is not None:
+                        col_data['high'][i] = round(max(h, mx) + 1, 2)
+                    if l is not None:
+                        col_data['low'][i] = round(min(l, mn) - 1, 2)
+
         col_names = list(col_data.keys())
         rows = [{c: col_data[c][i] for c in col_names} for i in range(n_rows)]
 

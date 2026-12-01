@@ -197,19 +197,37 @@ def clustering():
         if not ok:
             return jsonify({'error': err}), 400
         features = body.get('features', [])
-        n_clusters = int(body.get('n_clusters', 3))
         algorithm = body.get('algorithm', 'kmeans')
-
+        if algorithm not in ('kmeans', 'dbscan'):
+            return jsonify({'error': 'algorithm must be kmeans or dbscan'}), 400
         if not features:
             features = list(df.select_dtypes(include=[np.number]).columns)
+        column_error = validate_model_columns(df, features)
+        if column_error:
+            return jsonify({'error': column_error}), 400
 
-        df_clean = df[features].dropna()
+        df_clean = df[features].replace([np.inf, -np.inf], np.nan).dropna()
+        if len(df_clean) < 5:
+            return jsonify({'error': 'Need at least 5 complete rows for clustering'}), 400
         scaler = StandardScaler()
         X = scaler.fit_transform(df_clean)
 
         if algorithm == 'dbscan':
-            model = DBSCAN(eps=body.get('eps', 0.5), min_samples=body.get('min_samples', 5))
+            try:
+                eps = float(body.get('eps', 0.5))
+                min_samples = int(body.get('min_samples', 5))
+            except (TypeError, ValueError, OverflowError):
+                return jsonify({'error': 'eps and min_samples must be valid numbers'}), 400
+            if not np.isfinite(eps) or eps <= 0 or not 1 <= min_samples <= 1000:
+                return jsonify({'error': 'DBSCAN eps must be positive and min_samples must be between 1 and 1000'}), 400
+            model = DBSCAN(eps=eps, min_samples=min_samples)
         else:
+            try:
+                n_clusters = int(body.get('n_clusters', 3))
+            except (TypeError, ValueError, OverflowError):
+                return jsonify({'error': 'n_clusters must be an integer'}), 400
+            if not 2 <= n_clusters <= 50 or n_clusters > len(df_clean):
+                return jsonify({'error': 'n_clusters must be between 2 and 50 and no greater than the complete row count'}), 400
             model = KMeans(n_clusters=n_clusters, random_state=42, n_init=10)
 
         labels = model.fit_predict(X)
@@ -303,13 +321,20 @@ def forecast():
             return jsonify({'error': err}), 400
         value_col = body.get('value_column')
         date_col = body.get('date_column')
-        periods = int(body.get('periods', 10))
+        try:
+            periods = int(body.get('periods', 10))
+        except (TypeError, ValueError, OverflowError):
+            return jsonify({'error': 'periods must be an integer'}), 400
         method = body.get('method', 'exponential')
+        if not 1 <= periods <= 365:
+            return jsonify({'error': 'periods must be between 1 and 365'}), 400
+        if method not in ('exponential', 'arima'):
+            return jsonify({'error': 'method must be exponential or arima'}), 400
 
         if not value_col or value_col not in df.columns:
             return jsonify({'error': f'Value column "{value_col}" not found'}), 400
 
-        series = pd.to_numeric(df[value_col], errors='coerce').dropna()
+        series = pd.to_numeric(df[value_col], errors='coerce').replace([np.inf, -np.inf], np.nan).dropna()
         if len(series) < 4:
             return jsonify({'error': 'Need at least 4 data points for forecasting'}), 400
 

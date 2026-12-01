@@ -375,8 +375,13 @@ def outliers():
 
         if not features:
             features = list(df.select_dtypes(include=[np.number]).columns)
+        column_error = validate_model_columns(df, features)
+        if column_error:
+            return jsonify({'error': column_error}), 400
 
-        df_clean = df[features].dropna()
+        df_clean = df[features].replace([np.inf, -np.inf], np.nan).dropna()
+        if len(df_clean) < 5:
+            return jsonify({'error': 'Need at least 5 complete rows for outlier detection'}), 400
         scaler = StandardScaler()
         X = scaler.fit_transform(df_clean)
 

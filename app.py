@@ -91,6 +91,24 @@ def df_from_rows(rows):
             pass
     return df
 
+def validate_model_columns(df, features, target=None):
+    """Return a client-safe validation error for model column selections."""
+    if not isinstance(features, list) or not features:
+        return 'features must be a non-empty array of column names'
+    if any(not isinstance(name, str) or not name for name in features):
+        return 'features must contain only non-empty column names'
+    if len(features) != len(set(features)):
+        return 'features must not contain duplicate column names'
+    if target is not None and target in features:
+        return 'target must not also appear in features'
+    missing = [name for name in features + ([target] if target else []) if name not in df.columns]
+    if missing:
+        return f'Unknown column(s): {", ".join(missing)}'
+    non_numeric = [name for name in features if not pd.api.types.is_numeric_dtype(pd.to_numeric(df[name], errors='coerce'))]
+    if non_numeric:
+        return f'Feature columns must be numeric: {", ".join(non_numeric)}'
+    return None
+
 @app.route('/health')
 def health():
     return jsonify({'status': 'ok', 'service': 'python-analytics'})
@@ -116,8 +134,17 @@ def regression():
 
         if not features:
             features = [c for c in df.select_dtypes(include=[np.number]).columns if c != target]
+        column_error = validate_model_columns(df, features, target)
+        if column_error:
+            return jsonify({'error': column_error}), 400
+        if model_type not in ('linear', 'random_forest'):
+            return jsonify({'error': 'model must be linear or random_forest'}), 400
 
-        df_clean = df[features + [target]].dropna()
+        df_clean = df[features + [target]].replace([np.inf, -np.inf], np.nan).dropna().copy()
+        df_clean[target] = pd.to_numeric(df_clean[target], errors='coerce')
+        df_clean = df_clean.dropna(subset=[target])
+        if len(df_clean) < 10:
+            return jsonify({'error': 'Need at least 10 complete rows for regression'}), 400
         X = df_clean[features]
         y = df_clean[target]
 
@@ -216,13 +243,25 @@ def classification():
 
         if not features:
             features = [c for c in df.select_dtypes(include=[np.number]).columns if c != target]
+        column_error = validate_model_columns(df, features, target)
+        if column_error:
+            return jsonify({'error': column_error}), 400
+        if model_type not in ('logistic', 'random_forest'):
+            return jsonify({'error': 'model must be logistic or random_forest'}), 400
 
-        df_clean = df[features + [target]].dropna()
+        df_clean = df[features + [target]].replace([np.inf, -np.inf], np.nan).dropna().copy()
+        if len(df_clean) < 10:
+            return jsonify({'error': 'Need at least 10 complete rows for classification'}), 400
+        class_counts = df_clean[target].astype(str).value_counts()
+        if len(class_counts) < 2 or class_counts.min() < 2:
+            return jsonify({'error': 'Classification requires at least two classes with at least two rows each'}), 400
         le = LabelEncoder()
         y = le.fit_transform(df_clean[target].astype(str))
         X = df_clean[features]
 
-        X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
+        X_train, X_test, y_train, y_test = train_test_split(
+            X, y, test_size=0.2, random_state=42, stratify=y
+        )
         scaler = StandardScaler()
         X_train_s = scaler.fit_transform(X_train)
         X_test_s = scaler.transform(X_test)

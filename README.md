@@ -12,6 +12,14 @@ pip install -r requirements.txt
 python app.py
 ```
 
+## Tests
+
+Run the Python service regression suite independently from the Node.js repository:
+
+```shell
+python -m unittest discover -s tests -v
+```
+
 ## Environment Variables
 
 | Variable | Required | Default | Purpose |

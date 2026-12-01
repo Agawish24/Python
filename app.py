@@ -23,7 +23,7 @@ logger = logging.getLogger('python-analytics')
 
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 10 * 1024 * 1024  # 10 MiB request limit
-_cors_origins = [o for o in _os.environ.get('CORS_ORIGINS', '').split(',') if o.strip()]
+_cors_origins = [o.strip() for o in _os.environ.get('CORS_ORIGINS', '').split(',') if o.strip()]
 CORS(app, origins=_cors_origins if _cors_origins else False, supports_credentials=True)
 
 _PYTHON_API_KEY = _os.environ.get('PYTHON_SERVICE_API_KEY')
@@ -66,7 +66,7 @@ def verify_internal_key():
     if not _PYTHON_API_KEY:
         return jsonify({'error': 'Service authentication not configured — set PYTHON_SERVICE_API_KEY'}), 503
     incoming = request.headers.get('X-API-Key', '')
-    if not hmac.compare_digest(incoming, _PYTHON_API_KEY):
+    if not hmac.compare_digest(incoming.encode('utf-8'), _PYTHON_API_KEY.encode('utf-8')):
         return jsonify({'error': 'Unauthorized — missing or invalid X-API-Key'}), 401
     return None
 
@@ -184,7 +184,8 @@ def regression():
 
         return jsonify(result)
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        logger.exception('Unhandled analytics endpoint error')
+        return jsonify({'error': 'Internal server error'}), 500
 
 @app.route('/analytics/clustering', methods=['POST'])
 def clustering():
@@ -398,8 +399,8 @@ def monte_carlo():
         for index, var in enumerate(variables):
             if not isinstance(var, dict):
                 return jsonify({'error': f'variables[{index}] must be an object'}), 400
-            name = var.get('name', f'var_{index}')
-            if not isinstance(name, str) or not name or name in names:
+            name = var.get('name')
+            if not isinstance(name, str) or not name.strip() or name in names:
                 return jsonify({'error': 'variable names must be non-empty and unique'}), 400
             names.add(name)
             distribution = var.get('distribution', 'normal')
@@ -416,7 +417,7 @@ def monte_carlo():
                 return jsonify({'error': f'Variable {name} contains an invalid numeric value'}), 400
             if not all(np.isfinite(value) for value in (base, uncertainty, weight, low, high, sigma)):
                 return jsonify({'error': f'Variable {name} values must be finite'}), 400
-            if uncertainty < 0 or low > high:
+            if uncertainty < 0 or uncertainty > 10 or low > high or max(abs(base), abs(low), abs(high), abs(weight)) > 1e12:
                 return jsonify({'error': f'Variable {name} has invalid uncertainty or bounds'}), 400
             if distribution == 'triangular' and not low <= base <= high:
                 return jsonify({'error': f'Variable {name} triangular mode must be within its bounds'}), 400

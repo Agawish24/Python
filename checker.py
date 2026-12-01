@@ -352,7 +352,8 @@ def check_python(code):
     # Python's parser is the source of truth for syntax validity. The checks
     # below remain supplementary style/semantic heuristics only.
     try:
-        ast.parse(code)
+        parsed = ast.parse(code)
+        compile(parsed, '<syntax-check>', 'exec')
     except SyntaxError as exc:
         line = exc.lineno or 1
         message = exc.msg or 'Invalid Python syntax'

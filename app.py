@@ -565,28 +565,40 @@ def monte_carlo():
     except Exception as e:
         logger.exception('monte-carlo error')
         return jsonify({'error': 'Internal server error'}), 500
+@app.route('/prophet-forecast', methods=['POST'])
 def prophet_forecast():
     try:
-        from prophet import Prophet
-        data = request.json
+        data = request.get_json()
         rows = data.get('rows', [])
         date_col = data.get('date_col')
         value_col = data.get('value_col')
-        periods = int(data.get('periods', 30))
+        try:
+            periods = int(data.get('periods', 30))
+        except (TypeError, ValueError, OverflowError):
+            return jsonify({'error': 'periods must be an integer'}), 400
         freq = data.get('freq', 'D')
+        allowed_frequencies = {'D', 'W', 'M', 'MS', 'Q', 'QS', 'Y', 'YS', 'H'}
 
-        if not rows or not date_col or not value_col:
-            return jsonify({'error': 'rows, date_col, value_col required'}), 400
+        if not isinstance(rows, list) or not rows or not isinstance(date_col, str) or not isinstance(value_col, str):
+            return jsonify({'error': 'rows, date_col, and value_col are required'}), 400
+        if not 1 <= periods <= 365:
+            return jsonify({'error': 'periods must be between 1 and 365'}), 400
+        if not isinstance(freq, str) or freq not in allowed_frequencies:
+            return jsonify({'error': 'Unsupported forecast frequency'}), 400
+        if any(not isinstance(row, dict) for row in rows):
+            return jsonify({'error': 'rows must contain objects'}), 400
+        if any(date_col not in row or value_col not in row for row in rows):
+            return jsonify({'error': 'date_col and value_col must exist in every row'}), 400
 
-        df = pd.DataFrame(rows)
-        df = df[[date_col, value_col]].rename(columns={date_col: 'ds', value_col: 'y'})
+        df = pd.DataFrame(rows)[[date_col, value_col]].rename(columns={date_col: 'ds', value_col: 'y'})
         df['ds'] = pd.to_datetime(df['ds'], errors='coerce')
-        df['y'] = pd.to_numeric(df['y'], errors='coerce')
-        df = df.dropna()
+        df['y'] = pd.to_numeric(df['y'], errors='coerce').replace([np.inf, -np.inf], np.nan)
+        df = df.dropna().groupby('ds', as_index=False)['y'].mean().sort_values('ds')
 
         if len(df) < 10:
-            return jsonify({'error': 'Need at least 10 data points for forecasting'}), 400
+            return jsonify({'error': 'Need at least 10 valid, distinct dates for forecasting'}), 400
 
+        from prophet import Prophet
         model = Prophet(daily_seasonality=False, weekly_seasonality=True, yearly_seasonality=True)
         model.fit(df)
 

@@ -38,6 +38,13 @@ class MonteCarloValidationTests(unittest.TestCase):
         })
         self.assertEqual(response.status_code, 400)
 
+
+    def test_rejects_non_string_distribution(self):
+        response = self.post({
+            "variables": [{"name": "revenue", "baseValue": 100, "distribution": ["normal"]}],
+        })
+        self.assertEqual(response.status_code, 400)
+
     def test_rejects_duplicate_variable_names(self):
         response = self.post({
             "variables": [

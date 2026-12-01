@@ -1608,57 +1608,93 @@ def synthetic_templates():
 @app.route('/synthetic/generate', methods=['POST'])
 def synthetic_generate():
     try:
-        body = request.get_json() or {}
+        body = request.get_json()
         schema = body.get('schema', [])
-        n_rows = min(int(body.get('n_rows', 100)), 50000)
         template = body.get('template')
-        seed = int(body.get('seed', 42))
-        np.random.seed(seed)
+        try:
+            n_rows = int(body.get('n_rows', 100))
+            seed = int(body.get('seed', 42))
+        except (TypeError, ValueError, OverflowError):
+            return jsonify({'error': 'n_rows and seed must be integers'}), 400
+        if not 1 <= n_rows <= 50000:
+            return jsonify({'error': 'n_rows must be between 1 and 50000'}), 400
+        if not 0 <= seed <= 4294967295:
+            return jsonify({'error': 'seed must be between 0 and 4294967295'}), 400
 
         if template:
+            if not isinstance(template, str):
+                return jsonify({'error': 'template must be a string'}), 400
             schema = _get_template_schema(template)
-        if not schema:
-            return jsonify({'error': 'Provide schema array or a template name'}), 400
+        if not isinstance(schema, list) or not 1 <= len(schema) <= 100:
+            return jsonify({'error': 'Provide a schema with between 1 and 100 columns, or a valid template'}), 400
 
+        rng = np.random.default_rng(seed)
         col_data = {}
-        for spec in schema:
-            name = spec.get('name', 'col')
+        seen_names = set()
+        for index, spec in enumerate(schema):
+            if not isinstance(spec, dict):
+                return jsonify({'error': f'schema[{index}] must be an object'}), 400
+            name = spec.get('name')
             dtype = spec.get('type', 'numeric')
-            dist = spec.get('distribution') or spec.get('params', {}).get('distribution', 'uniform')
             p = spec.get('params', {})
+            if not isinstance(name, str) or not name.strip() or len(name) > 64 or name in seen_names:
+                return jsonify({'error': 'column names must be unique non-empty strings of at most 64 characters'}), 400
+            seen_names.add(name)
+            if dtype not in ('numeric', 'integer', 'float', 'categorical', 'date', 'boolean', 'id'):
+                return jsonify({'error': f'Unsupported column type for {name}'}), 400
+            if not isinstance(p, dict):
+                return jsonify({'error': f'params for {name} must be an object'}), 400
+            dist = spec.get('distribution') or p.get('distribution', 'uniform')
 
             if dtype in ('numeric', 'integer', 'float'):
                 if dist == 'normal':
-                    data = np.random.normal(p.get('mean', 0), p.get('std', 1), n_rows)
+                    data = rng.normal(p.get('mean', 0), p.get('std', 1), n_rows)
                 elif dist == 'poisson':
-                    data = np.random.poisson(p.get('lambda', 5), n_rows).astype(float)
+                    data = rng.poisson(p.get('lambda', 5), n_rows).astype(float)
                 elif dist == 'exponential':
-                    data = np.random.exponential(p.get('scale', 1), n_rows)
+                    data = rng.exponential(p.get('scale', 1), n_rows)
+                elif dist == 'uniform':
+                    data = rng.uniform(p.get('min', 0), p.get('max', 100), n_rows)
                 else:
-                    data = np.random.uniform(p.get('min', 0), p.get('max', 100), n_rows)
+                    return jsonify({'error': f'Unsupported numeric distribution for {name}'}), 400
                 if dtype == 'integer':
                     data = np.round(data).astype(int).tolist()
                 else:
                     data = np.round(data, 4).tolist()
-                miss = p.get('missing_rate', 0)
+                try:
+                    miss = float(p.get('missing_rate', 0))
+                except (TypeError, ValueError):
+                    return jsonify({'error': f'missing_rate for {name} must be numeric'}), 400
+                if not np.isfinite(miss) or not 0 <= miss <= 1:
+                    return jsonify({'error': f'missing_rate for {name} must be between 0 and 1'}), 400
                 if miss > 0:
                     for i in range(n_rows):
-                        if np.random.random() < miss:
+                        if rng.random() < miss:
                             data[i] = None
                 col_data[name] = data
 
             elif dtype == 'categorical':
                 cats = p.get('categories', ['A', 'B', 'C'])
                 wts = p.get('weights')
-                if wts:
-                    wts = np.array(wts, dtype=float); wts /= wts.sum()
-                col_data[name] = np.random.choice(cats, n_rows, p=wts).tolist()
+                if not isinstance(cats, list) or not 1 <= len(cats) <= 100:
+                    return jsonify({'error': f'categories for {name} must contain 1 to 100 values'}), 400
+                if wts is not None:
+                    try:
+                        wts = np.asarray(wts, dtype=float)
+                    except (TypeError, ValueError):
+                        return jsonify({'error': f'weights for {name} must be numeric'}), 400
+                    if wts.ndim != 1 or len(wts) != len(cats) or not np.isfinite(wts).all() or (wts < 0).any() or wts.sum() <= 0:
+                        return jsonify({'error': f'weights for {name} must be finite, non-negative, match categories, and sum above zero'}), 400
+                    wts = wts / wts.sum()
+                col_data[name] = rng.choice(cats, n_rows, p=wts).tolist()
 
             elif dtype == 'date':
                 s = pd.Timestamp(p.get('start', '2024-01-01'))
                 e = pd.Timestamp(p.get('end', '2024-12-31'))
-                days = max(int((e - s).days), 1)
-                offs = np.sort(np.random.randint(0, days, n_rows))
+                if pd.isna(s) or pd.isna(e) or e < s:
+                    return jsonify({'error': f'date range for {name} is invalid'}), 400
+                days = max(int((e - s).days) + 1, 1)
+                offs = np.sort(rng.integers(0, days, n_rows))
                 col_data[name] = [(s + pd.Timedelta(days=int(d))).strftime('%Y-%m-%d') for d in offs]
 
             elif dtype == 'boolean':

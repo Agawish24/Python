@@ -30,7 +30,7 @@ logger = logging.getLogger('python-analytics')
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 10 * 1024 * 1024  # 10 MiB request limit
 _cors_origins = [o for o in _os.environ.get('CORS_ORIGINS', '').split(',') if o.strip()]
-CORS(app, origins=_cors_origins if _cors_origins else False, supports_credentials=True)
+CORS(app, origins=_cors_origins, supports_credentials=True)
 
 _PYTHON_API_KEY = _os.environ.get('PYTHON_SERVICE_API_KEY')
 if not _PYTHON_API_KEY:

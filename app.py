@@ -337,7 +337,7 @@ def classification():
         if int(class_counts.min()) < 2:
             return jsonify({'error': 'Each target class needs at least two rows for a stratified split'}), 400
 
-        X = df_clean[features].copy()
+        X = df_clean[features].copy().replace([np.inf, -np.inf], np.nan)
         features = [col for col in features if X[col].notna().any()]
         if not features:
             return jsonify({'error': 'Selected feature columns contain no usable observations'}), 400
@@ -484,8 +484,13 @@ def forecast():
 @app.route('/analytics/outliers', methods=['POST'])
 def outliers():
     try:
-        body = request.get_json()
-        df = df_from_rows(body.get('data', []))
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({'error': 'Request body must be a JSON object'}), 400
+        rows = body.get('data', [])
+        if not isinstance(rows, list) or not rows or any(not isinstance(row, dict) for row in rows):
+            return jsonify({'error': 'data must be a non-empty array of objects'}), 400
+        df = df_from_rows(rows)
         ok, err = validate_df(df, min_rows=5, required_numeric=1, context='outlier_detection')
         if not ok:
             return jsonify({'error': err}), 400
@@ -1287,11 +1292,13 @@ def anomaly_stream():
 @app.route('/geo-cluster', methods=['POST'])
 def geo_cluster():
     try:
-        body = request.get_json()
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({'error': 'Request body must be a JSON object'}), 400
         points = body.get('points', [])
         algorithm = body.get('algorithm', 'kmeans')
 
-        if not isinstance(points, list) or len(points) < 2:
+        if not isinstance(points, list) or len(points) < 2 or any(not isinstance(point, dict) for point in points):
             return jsonify({'error': 'points must contain at least 2 coordinate objects'}), 400
         if algorithm not in ('kmeans', 'dbscan'):
             return jsonify({'error': 'algorithm must be either "kmeans" or "dbscan"'}), 400
@@ -1305,6 +1312,8 @@ def geo_cluster():
             return jsonify({'error': 'Latitude must be between -90 and 90 and longitude between -180 and 180'}), 400
 
         if algorithm == 'dbscan':
+            if len(coords) > 5000:
+                return jsonify({'error': 'DBSCAN is limited to 5000 points to protect service memory'}), 400
             try:
                 eps = float(body.get('eps', 0.5))
             except (TypeError, ValueError):
@@ -1360,14 +1369,20 @@ def geo_cluster():
 @app.route('/pivot-compute', methods=['POST'])
 def pivot_compute():
     try:
-        body = request.get_json()
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({'error': 'Request body must be a JSON object'}), 400
         data = body.get('data', [])
+        if not isinstance(data, list) or not data or any(not isinstance(row, dict) for row in data):
+            return jsonify({'error': 'data must be a non-empty array of objects'}), 400
         row_fields = body.get('rows', [])
         col_fields = body.get('cols', [])
         value_field = body.get('value')
+        if not isinstance(value_field, str) or not value_field:
+            return jsonify({'error': 'value must be a column name'}), 400
         agg = body.get('agg', 'sum')
 
-        if not isinstance(row_fields, list) or not isinstance(col_fields, list):
+        if not isinstance(row_fields, list) or not isinstance(col_fields, list) or any(not isinstance(col, str) for col in row_fields + col_fields):
             return jsonify({'error': 'rows and cols must be lists of column names'}), 400
         if not isinstance(agg, str) or agg not in ('sum', 'mean', 'count', 'min', 'max', 'median'):
             return jsonify({'error': 'agg must be one of: sum, mean, count, min, max, median'}), 400
@@ -1403,12 +1418,16 @@ def pivot_compute():
             r = {}
             for c in valid_cols:
                 val = row[c]
-                r[c] = val if not (hasattr(val, 'item') and callable(val.item)) else val.item()
+                if pd.isna(val):
+                r[c] = None
+            else:
+                r[c] = val.item() if hasattr(val, 'item') and callable(val.item) else val
             val = row[value_field]
-            r[value_field] = round(float(val), 4) if not np.isnan(float(val)) else 0
+            r[value_field] = round(float(val), 4) if pd.notna(val) and np.isfinite(float(val)) else None
             result_rows.append(r)
 
-        total = float(df[value_field].agg(agg_fn)) if agg_fn != 'count' else float(df[value_field].count())
+        total_raw = float(df[value_field].agg(agg_fn)) if agg_fn != 'count' else float(df[value_field].count())
+        total = round(total_raw, 4) if np.isfinite(total_raw) else None
 
         return jsonify({
             'rows': result_rows,
@@ -1982,7 +2001,7 @@ def bias_check():
         if positive_class is not None:
             positive_class = str(positive_class)
 
-        df = pd.DataFrame(rows)
+        df = pd.DataFrame(rows).replace([np.inf, -np.inf], np.nan)
         ok, err = validate_df(df, min_rows=20, context='bias_check')
         if not ok:
             return jsonify({'error': err}), 400

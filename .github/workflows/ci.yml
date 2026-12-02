@@ -22,6 +22,6 @@ jobs:
         with:
           python-version: '3.11'
       - name: Compile Python application
-        run: python -m compileall -q app.py
+        run: python -m compileall -q app.py checker.py
       - name: Validate Railway configuration
         run: python -m json.tool railway.json > /dev/null

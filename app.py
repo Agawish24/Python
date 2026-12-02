@@ -204,8 +204,12 @@ def clustering():
 @app.route('/analytics/classification', methods=['POST'])
 def classification():
     try:
-        body = request.get_json()
+        body = request.get_json() or {}
         df = df_from_rows(body.get('data', []))
+        ok, err = validate_df(df, min_rows=10, context='classification')
+        if not ok:
+            return jsonify({'error': err}), 400
+
         target = body.get('target')
         features = body.get('features', [])
         model_type = body.get('model', 'random_forest')
@@ -214,31 +218,60 @@ def classification():
             return jsonify({'error': f'Target column "{target}" not found'}), 400
 
         if not features:
-            features = [c for c in df.select_dtypes(include=[np.number]).columns if c != target]
+            features = [c for c in df.columns if c != target]
         else:
-            # Filter user-supplied features: exclude target, keep only existing columns
             features = [c for c in features if c in df.columns and c != target]
-            if not features:
-                return jsonify({'error': 'No valid feature columns after excluding target'}), 400
+        if not features:
+            return jsonify({'error': 'No valid feature columns after excluding target'}), 400
 
-        df_clean = df[features + [target]].dropna()
+        # Missing predictor values are imputed; only rows without a target are removed.
+        df_clean = df[features + [target]].dropna(subset=[target])
+        if len(df_clean) < 10:
+            return jsonify({'error': 'Classification requires at least 10 rows with a target value'}), 400
+
         le = LabelEncoder()
         y = le.fit_transform(df_clean[target].astype(str))
-        X = df_clean[features]
+        class_counts = pd.Series(y).value_counts()
+        n_classes = len(class_counts)
+        if n_classes < 2:
+            return jsonify({'error': 'Classification requires at least two target classes'}), 400
+        if int(class_counts.min()) < 2:
+            return jsonify({'error': 'Each target class needs at least two rows for a stratified split'}), 400
 
-        # Stratified split to preserve class distribution in train/test
-        X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42, stratify=y if len(set(y)) > 1 else None)
-        scaler = StandardScaler()
-        X_train_s = scaler.fit_transform(X_train)
-        X_test_s = scaler.transform(X_test)
+        X = df_clean[features]
+        numeric_cols = [c for c in features if pd.api.types.is_numeric_dtype(X[c])]
+        categorical_cols = [c for c in features if c not in numeric_cols]
+        transformers = []
+        if numeric_cols:
+            numeric_pipeline = Pipeline(steps=[
+                ('imputer', SimpleImputer(strategy='median')),
+                ('scaler', StandardScaler())
+            ])
+            transformers.append(('num', numeric_pipeline, numeric_cols))
+        if categorical_cols:
+            categorical_pipeline = Pipeline(steps=[
+                ('imputer', SimpleImputer(strategy='most_frequent')),
+                ('onehot', OneHotEncoder(handle_unknown='ignore', sparse_output=False))
+            ])
+            transformers.append(('cat', categorical_pipeline, categorical_cols))
+        preprocessor = ColumnTransformer(transformers=transformers, remainder='drop')
+
+        # Ensure both train and test partitions can contain every class.
+        test_count = max(int(np.ceil(len(df_clean) * 0.2)), n_classes)
+        if len(df_clean) - test_count < n_classes:
+            return jsonify({'error': 'Not enough rows to place every target class in both train and test sets'}), 400
+        X_train, X_test, y_train, y_test = train_test_split(
+            X, y, test_size=test_count, random_state=42, stratify=y
+        )
 
         if model_type == 'logistic':
             model = LogisticRegression(random_state=42, max_iter=1000)
         else:
             model = RandomForestClassifier(n_estimators=100, random_state=42)
 
-        model.fit(X_train_s, y_train)
-        y_pred = model.predict(X_test_s)
+        pipeline = Pipeline(steps=[('preprocessor', preprocessor), ('model', model)])
+        pipeline.fit(X_train, y_train)
+        y_pred = pipeline.predict(X_test)
 
         result = {
             'model': model_type,
@@ -247,13 +280,20 @@ def classification():
             'classes': list(le.classes_),
             'accuracy': round(float(accuracy_score(y_test, y_pred)), 4),
             'sample_size': len(df_clean),
+            'train_size': len(X_train),
+            'test_size': len(X_test),
         }
         if hasattr(model, 'feature_importances_'):
-            result['feature_importance'] = dict(zip(features, [round(float(c), 4) for c in model.feature_importances_]))
+            transformed_names = pipeline.named_steps['preprocessor'].get_feature_names_out()
+            result['feature_importance'] = dict(zip(
+                [str(name) for name in transformed_names],
+                [round(float(value), 4) for value in model.feature_importances_]
+            ))
 
         return jsonify(result)
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        logger.exception('classification error')
+        return jsonify({'error': 'Classification failed; check the input data and service logs'}), 500
 
 @app.route('/analytics/forecast', methods=['POST'])
 def forecast():

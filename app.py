@@ -1634,10 +1634,20 @@ def explain():
         from sklearn.impute import SimpleImputer
         from sklearn.preprocessing import OneHotEncoder
         from sklearn.base import clone
-        body = request.get_json() or {}
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({'error': 'Request body must be a JSON object'}), 400
         rows = body.get('rows', [])
+        if not isinstance(rows, list) or not rows or any(not isinstance(row, dict) for row in rows):
+            return jsonify({'error': 'rows must be a non-empty array of objects'}), 400
         target_col = body.get('target_col', '')
+        if not isinstance(target_col, str) or not target_col:
+            return jsonify({'error': 'target_col must be a column name'}), 400
         feature_cols = body.get('feature_cols', [])
+        if not isinstance(feature_cols, list) or any(not isinstance(col, str) for col in feature_cols):
+            return jsonify({'error': 'feature_cols must be an array of column names'}), 400
+        if len(set(feature_cols)) != len(feature_cols):
+            return jsonify({'error': 'feature_cols must not contain duplicates'}), 400
         task_type = body.get('task_type', 'auto')
 
         df = pd.DataFrame(rows)
@@ -1650,9 +1660,10 @@ def explain():
         df = df.dropna(subset=[target_col]).copy()
         if not feature_cols:
             feature_cols = [c for c in df.columns if c != target_col]
-        if not isinstance(feature_cols, list):
-            return jsonify({'error': 'feature_cols must be a list'}), 400
-        feature_cols = [c for c in feature_cols if c in df.columns and c != target_col]
+        else:
+            unknown_features = [col for col in feature_cols if col not in df.columns or col == target_col]
+            if unknown_features:
+                return jsonify({'error': f'Unknown or invalid feature columns: {unknown_features}'}), 400
         if not feature_cols:
             return jsonify({'error': 'Need at least one feature column beyond target column'}), 400
         if task_type not in ('auto', 'classification', 'regression'):
@@ -1773,12 +1784,23 @@ def explain():
         local_row_indices = np.linspace(0, len(X) - 1, min(5, len(X)), dtype=int)
         for i in local_row_indices:
             row_x = X.iloc[[i]]
-            pred = float(model.predict(row_x)[0])
+            predicted_class_label = None
+            if task_type == 'classification':
+                predicted_class = model.predict(row_x)[0]
+                class_index = list(model.named_steps['model'].classes_).index(predicted_class)
+                pred = float(model.predict_proba(row_x)[0][class_index])
+                predicted_class_label = str(le_y.inverse_transform([int(predicted_class)])[0])
+            else:
+                pred = float(model.predict(row_x)[0])
             contribs = []
             for col in feature_cols:
                 perturbed = row_x.copy()
                 perturbed[col] = X_baselines[col]
-                delta = pred - float(model.predict(perturbed)[0])
+                if task_type == 'classification':
+                    perturbed_score = float(model.predict_proba(perturbed)[0][class_index])
+                else:
+                    perturbed_score = float(model.predict(perturbed)[0])
+                delta = pred - perturbed_score
                 raw_value = row_x[col].iloc[0]
                 if pd.isna(raw_value):
                     display_value = None
@@ -1790,12 +1812,16 @@ def explain():
                     display_value = float(raw_value)
                 contribs.append({'feature': col, 'value': display_value, 'contribution': round(delta, 4)})
             contribs.sort(key=lambda x: abs(x['contribution']), reverse=True)
-            local_explanations.append({
+            local_result = {
                 'row': i,
                 'prediction': round(pred, 4),
                 'actual': str(df[target_col].iloc[i]),
                 'contributions': contribs[:8],
-            })
+            }
+            if predicted_class_label is not None:
+                local_result['predicted_class'] = predicted_class_label
+                local_result['prediction_kind'] = 'predicted_class_probability'
+            local_explanations.append(local_result)
 
         # Partial dependence is only valid for numeric features; interpolating
         # encoded category IDs would generate nonexistent category values.
@@ -1810,7 +1836,10 @@ def explain():
             pdp = []
             for v in vals:
                 X_tmp[feat] = v
-                pdp.append(round(float(model.predict(X_tmp).mean()), 4))
+                if task_type == 'classification':
+                    pdp.append(round(float(model.predict_proba(X_tmp)[:, 1].mean()), 4))
+                else:
+                    pdp.append(round(float(model.predict(X_tmp).mean()), 4))
             partial_dependence[feat] = [{'x': round(float(v), 4), 'y': p} for v, p in zip(vals, pdp)]
 
         return jsonify({
@@ -1818,6 +1847,7 @@ def explain():
             'permutation_importance': perm_importance,
             'local_explanations': local_explanations,
             'partial_dependence': partial_dependence,
+            'partial_dependence_target': str(le_y.classes_[1]) if task_type == 'classification' and len(le_y.classes_) > 1 else (target_col if task_type == 'regression' else None),
             'model': 'RandomForest',
             'method': 'perturbation_based',  # NOT SHAP
             'methodology_notes': [

@@ -116,7 +116,21 @@ def regression():
             if not features:
                 return jsonify({'error': 'No valid feature columns after excluding target'}), 400
 
-        df_clean = df[features + [target]].dropna()
+        non_numeric_features = [c for c in features if not pd.api.types.is_numeric_dtype(df[c])]
+        if non_numeric_features:
+            return jsonify({'error': f'Regression currently requires numeric feature columns: {non_numeric_features}'}), 400
+
+        # Coerce target explicitly and exclude missing or infinite values before fitting.
+        df_model = df[features].copy()
+        for col in features:
+            df_model[col] = pd.to_numeric(df_model[col], errors='coerce').replace([np.inf, -np.inf], np.nan)
+        target_values = pd.to_numeric(df[target], errors='coerce').replace([np.inf, -np.inf], np.nan)
+        df_model[target] = target_values
+        df_clean = df_model.dropna()
+        if len(df_clean) < 10:
+            return jsonify({'error': f'Regression requires at least 10 complete finite rows after cleaning; found {len(df_clean)}'}), 400
+        if not features:
+            return jsonify({'error': 'At least one numeric feature column is required'}), 400
         X = df_clean[features]
         y = df_clean[target]
 

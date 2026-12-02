@@ -1068,7 +1068,7 @@ def automl():
                     # Zip transformed feature names with importances (handles one-hot expansion)
                     feature_importance = {col: round(float(imp / total), 4) for col, imp in zip(transformed_features, fi)}
                 elif hasattr(model_step, 'coef_'):
-                    coef = np.abs(model_step.coef_).flatten() if model_step.coef_.ndim > 1 else np.abs(model_step.coef_)
+                    coef = np.mean(np.abs(model_step.coef_), axis=0) if model_step.coef_.ndim > 1 else np.abs(model_step.coef_)
                     total = coef.sum() or 1
                     feature_importance = {col: round(float(imp / total), 4) for col, imp in zip(transformed_features, coef)}
             except Exception:

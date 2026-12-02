@@ -460,31 +460,60 @@ def monte_carlo():
              baseline comparison, and distribution preview curves.
     """
     try:
-        data = request.json
+        data = request.get_json(silent=True) or {}
         variables = data.get('variables', [])
-        iterations = int(data.get('iterations', 10000))
-        iterations = max(100, min(iterations, 100000))  # constrain to positive minimum
+        if not isinstance(variables, list) or not variables:
+            return jsonify({'error': 'variables must be a non-empty list'}), 400
+        try:
+            iterations = int(data.get('iterations', 10000))
+        except (TypeError, ValueError):
+            return jsonify({'error': 'iterations must be an integer between 100 and 100000'}), 400
+        if iterations < 100 or iterations > 100000:
+            return jsonify({'error': 'iterations must be between 100 and 100000'}), 400
         baseline_raw = data.get('baseline_value', None)
         baseline_provided = baseline_raw is not None
-        baseline_value = float(baseline_raw) if baseline_provided else 0.0
+        try:
+            baseline_value = float(baseline_raw) if baseline_provided else 0.0
+        except (TypeError, ValueError):
+            return jsonify({'error': 'baseline_value must be numeric'}), 400
+        if not np.isfinite(baseline_value):
+            return jsonify({'error': 'baseline_value must be finite'}), 400
 
         np.random.seed(42)
         PERCENTILES = [1, 5, 10, 25, 50, 75, 90, 95, 99]
 
         # ── Validate variable names are unique ────────────────────────────
+        if any(not isinstance(var, dict) for var in variables):
+            return jsonify({'error': 'Each variable must be an object'}), 400
         var_names = [var.get('name', f'var_{i}') for i, var in enumerate(variables)]
+        if any(not isinstance(name, str) or not name.strip() for name in var_names):
+            return jsonify({'error': 'Each variable must have a non-empty name'}), 400
         if len(var_names) != len(set(var_names)):
             return jsonify({'error': 'Duplicate variable names detected — each variable must have a unique name'}), 400
 
         # ── Sample each variable across all iterations ────────────────────
         var_samples = {}  # name → array of N samples
         for i, var in enumerate(variables):
-            name   = var_names[i]
-            dist   = var.get('distribution', 'normal')
-            base   = float(var.get('baseValue', 1))
-            unc    = float(var.get('uncertainty', 0.1))
-            lo     = float(var.get('min', base * (1 - unc)))
-            hi     = float(var.get('max', base * (1 + unc)))
+            name = var_names[i]
+            dist = var.get('distribution', 'normal')
+            if dist not in ('normal', 'uniform', 'triangular', 'lognormal'):
+                return jsonify({'error': f'Unsupported distribution for {name}: {dist}'}), 400
+            try:
+                base = float(var.get('baseValue', 1))
+                unc = float(var.get('uncertainty', 0.1))
+                weight = float(var.get('weight', 1))
+                lo = float(var.get('min', base * (1 - unc)))
+                hi = float(var.get('max', base * (1 + unc)))
+                sigma_ln = float(var.get('sigma', 0.3))
+            except (TypeError, ValueError):
+                return jsonify({'error': f'Variable {name} contains a non-numeric parameter'}), 400
+            numeric_params = [base, unc, weight, lo, hi, sigma_ln]
+            if not all(np.isfinite(value) for value in numeric_params):
+                return jsonify({'error': f'Variable {name} parameters must all be finite'}), 400
+            if unc < 0 or lo > hi or (dist == 'triangular' and not lo <= base <= hi):
+                return jsonify({'error': f'Variable {name} has invalid uncertainty or min/base/max bounds'}), 400
+            if dist == 'lognormal' and sigma_ln <= 0:
+                return jsonify({'error': f'Variable {name} sigma must be greater than 0'}), 400
 
             if dist == 'normal':
                 sigma = base * unc if unc <= 1 else unc
@@ -494,7 +523,6 @@ def monte_carlo():
             elif dist == 'triangular':
                 samples = np.random.triangular(lo, base, hi, iterations)
             elif dist == 'lognormal':
-                sigma_ln = float(var.get('sigma', 0.3))
                 mu_ln = np.log(max(abs(base), 1e-9))
                 samples = np.random.lognormal(mu_ln, sigma_ln, iterations)
                 if base < 0:

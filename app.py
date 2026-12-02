@@ -1255,11 +1255,12 @@ def pivot_compute():
         if not valid_cols:
             return jsonify({'error': 'No valid grouping columns found'}), 400
 
-        values = pd.to_numeric(df[value_field], errors='coerce').replace([np.inf, -np.inf], np.nan)
-        if agg != 'count' and values.notna().sum() == 0:
-            return jsonify({'error': f'Value column "{value_field}" must contain numeric values for {agg} aggregation'}), 400
         df = df.copy()
-        df[value_field] = values
+        if agg != 'count':
+            values = pd.to_numeric(df[value_field], errors='coerce').replace([np.inf, -np.inf], np.nan)
+            if values.notna().sum() == 0:
+                return jsonify({'error': f'Value column "{value_field}" must contain numeric values for {agg} aggregation'}), 400
+            df[value_field] = values
         agg_fn = agg
 
         grouped = df.groupby(valid_cols, dropna=False)[value_field].agg(agg_fn).reset_index()

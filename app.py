@@ -1411,7 +1411,8 @@ def pivot_compute():
             df[value_field] = values
         agg_fn = agg
 
-        grouped = df.groupby(valid_cols, dropna=False)[value_field].agg(agg_fn).reset_index()
+        value_aggregator = (lambda values: values.sum(min_count=1)) if agg_fn == 'sum' else agg_fn
+        grouped = df.groupby(valid_cols, dropna=False)[value_field].agg(value_aggregator).reset_index()
 
         result_rows = []
         for _, row in grouped.iterrows():
@@ -1426,7 +1427,7 @@ def pivot_compute():
             r[value_field] = round(float(val), 4) if pd.notna(val) and np.isfinite(float(val)) else None
             result_rows.append(r)
 
-        total_raw = float(df[value_field].agg(agg_fn)) if agg_fn != 'count' else float(df[value_field].count())
+        total_raw = float(df[value_field].sum(min_count=1)) if agg_fn == 'sum' else (float(df[value_field].agg(agg_fn)) if agg_fn != 'count' else float(df[value_field].count()))
         total = round(total_raw, 4) if np.isfinite(total_raw) else None
 
         return jsonify({

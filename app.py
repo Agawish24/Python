@@ -1596,7 +1596,11 @@ def check_syntax():
 def explain():
     try:
         from sklearn.inspection import permutation_importance as sk_perm_imp
-        from sklearn.ensemble import GradientBoostingClassifier, GradientBoostingRegressor
+        from sklearn.compose import ColumnTransformer
+        from sklearn.pipeline import Pipeline
+        from sklearn.impute import SimpleImputer
+        from sklearn.preprocessing import OneHotEncoder
+        from sklearn.base import clone
         body = request.get_json() or {}
         rows = body.get('rows', [])
         target_col = body.get('target_col', '')
@@ -1624,17 +1628,17 @@ def explain():
         X = df[feature_cols].copy()
         y = df[target_col].copy()
         categorical_cols = list(X.select_dtypes(include=['object', 'category', 'bool']).columns)
-        for col in categorical_cols:
-            X[col] = LabelEncoder().fit_transform(X[col].astype(str))
-        X = X.apply(pd.to_numeric, errors='coerce')
-        X = X.replace([np.inf, -np.inf], np.nan)
-        valid_features = X.notna().any(axis=1)
-        X = X.loc[valid_features].copy()
-        df = df.loc[valid_features].copy()
-        y = y.loc[valid_features]
-        X = X.fillna(X.mean()).fillna(0)
-        if len(X) < 10:
-            return jsonify({'error': 'Need at least 10 rows with usable feature values'}), 400
+        numeric_cols = [col for col in feature_cols if col not in categorical_cols]
+        for col in numeric_cols:
+            X[col] = pd.to_numeric(X[col], errors='coerce').replace([np.inf, -np.inf], np.nan)
+        empty_features = [col for col in feature_cols if X[col].isna().all()]
+        if empty_features:
+            feature_cols = [col for col in feature_cols if col not in empty_features]
+            X = X[feature_cols].copy()
+            categorical_cols = [col for col in categorical_cols if col in feature_cols]
+            numeric_cols = [col for col in numeric_cols if col in feature_cols]
+        if not feature_cols:
+            return jsonify({'error': 'All selected explanation features are empty or invalid'}), 400
 
         unique_vals = y.nunique()
         if task_type == 'auto':
@@ -1646,24 +1650,50 @@ def explain():
             y_enc = le_y.fit_transform(y.astype(str))
             if len(np.unique(y_enc)) < 2:
                 return jsonify({'error': 'Classification requires at least two target classes'}), 400
-            model = RandomForestClassifier(n_estimators=80, random_state=42)
+            model_estimator = RandomForestClassifier(n_estimators=80, random_state=42)
         else:
             y_numeric = pd.to_numeric(y, errors='coerce')
             valid_target = y_numeric.notna() & np.isfinite(y_numeric.to_numpy(dtype=float))
+            if int(valid_target.sum()) < 10:
+                return jsonify({'error': 'Regression explanation requires at least 10 finite numeric target values'}), 400
             X = X.loc[valid_target].copy()
             df = df.loc[valid_target].copy()
             y_enc = y_numeric.loc[valid_target].to_numpy(dtype=float)
-            if len(y_enc) < 10:
-                return jsonify({'error': 'Regression explanation requires at least 10 finite numeric target values'}), 400
-            model = RandomForestRegressor(n_estimators=80, random_state=42)
+            model_estimator = RandomForestRegressor(n_estimators=80, random_state=42)
 
+        transformers = []
+        if numeric_cols:
+            transformers.append(('num', SimpleImputer(strategy='median'), numeric_cols))
+        if categorical_cols:
+            categorical_pipeline = Pipeline(steps=[
+                ('imputer', SimpleImputer(strategy='most_frequent')),
+                ('onehot', OneHotEncoder(handle_unknown='ignore', sparse_output=False, max_categories=50)),
+            ])
+            transformers.append(('cat', categorical_pipeline, categorical_cols))
+        preprocessor = ColumnTransformer(transformers=transformers, remainder='drop')
+        model = Pipeline(steps=[('preprocessor', clone(preprocessor)), ('model', clone(model_estimator))])
         model.fit(X, y_enc)
 
-        # Global feature importance (MDI)
-        importances = model.feature_importances_
+        # Aggregate transformed Random Forest impurity importance back to original columns.
+        fitted_preprocessor = model.named_steps['preprocessor']
+        transformed_importances = model.named_steps['model'].feature_importances_
+        importance_by_feature = {col: 0.0 for col in feature_cols}
+        if numeric_cols:
+            num_slice = fitted_preprocessor.output_indices_['num']
+            for offset, col in enumerate(numeric_cols):
+                importance_by_feature[col] += float(transformed_importances[num_slice.start + offset])
+        if categorical_cols:
+            cat_slice = fitted_preprocessor.output_indices_['cat']
+            encoder = fitted_preprocessor.named_transformers_['cat'].named_steps['onehot']
+            offset = cat_slice.start
+            for col, categories, infrequent in zip(categorical_cols, encoder.categories_, encoder.infrequent_categories_):
+                infrequent_count = len(infrequent) if infrequent is not None else 0
+                output_count = len(categories) - infrequent_count + (1 if infrequent_count else 0)
+                importance_by_feature[col] += float(transformed_importances[offset:offset + output_count].sum())
+                offset += output_count
         global_importance = sorted([
-            {'feature': col, 'importance': round(float(imp), 4), 'pct': round(float(imp) * 100, 2)}
-            for col, imp in zip(feature_cols, importances)
+            {'feature': col, 'importance': round(float(importance_by_feature[col]), 4), 'pct': round(float(importance_by_feature[col]) * 100, 2)}
+            for col in feature_cols
         ], key=lambda x: x['importance'], reverse=True)
 
         # Permutation importance on a held-out validation sample (no data leakage)
@@ -1682,7 +1712,7 @@ def explain():
                 X_tr, X_te, y_tr, y_te = train_test_split(
                     X, y_enc, test_size=0.3, random_state=42
                 )
-            model_for_perm = RandomForestClassifier(n_estimators=80, random_state=42) if task_type == 'classification' else RandomForestRegressor(n_estimators=80, random_state=42)
+            model_for_perm = Pipeline(steps=[('preprocessor', clone(preprocessor)), ('model', clone(model_estimator))])
             model_for_perm.fit(X_tr, y_tr)
         else:
             X_tr, X_te, y_tr, y_te = X, X, y_enc, y_enc
@@ -1693,13 +1723,16 @@ def explain():
             for col, m, s in zip(feature_cols, perm.importances_mean, perm.importances_std)
         ], key=lambda x: x['importance'], reverse=True)
 
-        # Use a category mode baseline for encoded nominal features; numeric
-        # features use their mean. These are perturbation explanations, not SHAP.
+        # Local explanations use numeric means and original-category modes.
+        # These perturbation explanations are not SHAP.
         local_explanations = []
         X_baselines = {}
         for col in feature_cols:
-            mode_values = X[col].mode()
-            X_baselines[col] = mode_values.iloc[0] if col in categorical_cols and not mode_values.empty else float(X[col].mean())
+            if col in categorical_cols:
+                mode_values = X[col].mode()
+                X_baselines[col] = mode_values.iloc[0] if not mode_values.empty else '__MISSING__'
+            else:
+                X_baselines[col] = float(pd.to_numeric(X[col], errors='coerce').mean())
         for i in range(min(5, len(X))):
             row_x = X.iloc[[i]]
             pred = float(model.predict(row_x)[0])
@@ -1708,7 +1741,16 @@ def explain():
                 perturbed = row_x.copy()
                 perturbed[col] = X_baselines[col]
                 delta = pred - float(model.predict(perturbed)[0])
-                contribs.append({'feature': col, 'value': float(row_x[col].iloc[0]), 'contribution': round(delta, 4)})
+                raw_value = row_x[col].iloc[0]
+                if pd.isna(raw_value):
+                    display_value = None
+                elif col in categorical_cols:
+                    display_value = str(raw_value)
+                elif hasattr(raw_value, 'item'):
+                    display_value = raw_value.item()
+                else:
+                    display_value = float(raw_value)
+                contribs.append({'feature': col, 'value': display_value, 'contribution': round(delta, 4)})
             contribs.sort(key=lambda x: abs(x['contribution']), reverse=True)
             local_explanations.append({
                 'row': i,
@@ -1719,7 +1761,7 @@ def explain():
 
         # Partial dependence is only valid for numeric features; interpolating
         # encoded category IDs would generate nonexistent category values.
-        top3 = [g['feature'] for g in global_importance if g['feature'] not in categorical_cols][:3]
+        top3 = [g['feature'] for g in global_importance if g['feature'] in numeric_cols][:3]
         partial_dependence = {}
         for feat in top3:
             feat_min, feat_max = float(X[feat].min()), float(X[feat].max())

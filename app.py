@@ -1403,7 +1403,7 @@ def anomaly_multi_method():
             X = df[numeric_cols].apply(pd.to_numeric, errors='coerce').fillna(0)
             scaler = StandardScaler()
             X_s = scaler.fit_transform(X)
-            iso = IsolationForest(contamination=contamination, random_state=42, n_jobs=-1)
+            iso = IsolationForest(contamination=contamination, random_state=42, n_jobs=1)
             iso_preds = iso.fit_predict(X_s)
             iso_scores = iso.decision_function(X_s)
             iso_flags = iso_preds == -1

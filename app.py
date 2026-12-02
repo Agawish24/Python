@@ -412,11 +412,22 @@ def outliers():
         if not ok:
             return jsonify({'error': err}), 400
         features = body.get('features', [])
-
         if not features:
             features = list(df.select_dtypes(include=[np.number]).columns)
+        if not isinstance(features, list) or not features or any(not isinstance(c, str) for c in features):
+            return jsonify({'error': 'features must be a non-empty list of column names'}), 400
+        if len(set(features)) != len(features):
+            return jsonify({'error': 'features must not contain duplicate columns'}), 400
+        missing_features = [c for c in features if c not in df.columns]
+        if missing_features:
+            return jsonify({'error': f'Unknown feature columns: {missing_features}'}), 400
+        non_numeric_features = [c for c in features if not pd.api.types.is_numeric_dtype(df[c])]
+        if non_numeric_features:
+            return jsonify({'error': f'Outlier detection requires numeric feature columns: {non_numeric_features}'}), 400
 
-        df_clean = df[features].dropna()
+        df_clean = df[features].replace([np.inf, -np.inf], np.nan).dropna()
+        if len(df_clean) < 5:
+            return jsonify({'error': 'Outlier detection requires at least 5 complete finite rows'}), 400
         scaler = StandardScaler()
         X = scaler.fit_transform(df_clean)
 

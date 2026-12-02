@@ -1645,7 +1645,9 @@ def explain():
         unique_vals = y.nunique()
         if task_type == 'auto':
             y_numeric = pd.to_numeric(y, errors='coerce')
-            task_type = 'classification' if (unique_vals <= 10 or not y_numeric.notna().all()) else 'regression'
+            numeric_mask = y_numeric.notna() & np.isfinite(y_numeric.to_numpy(dtype=float))
+            numeric_ratio = float(numeric_mask.mean()) if len(y_numeric) else 0.0
+            task_type = 'classification' if (unique_vals <= 10 or numeric_ratio < 0.8) else 'regression'
 
         if task_type == 'classification':
             le_y = LabelEncoder()
@@ -2405,7 +2407,9 @@ def benchmark():
 
         if task_type == 'auto':
             y_numeric = pd.to_numeric(y, errors='coerce')
-            task_type = 'classification' if (y.nunique() <= 10 or y_numeric.isna().all()) else 'regression'
+            numeric_mask = y_numeric.notna() & np.isfinite(y_numeric.to_numpy(dtype=float))
+            numeric_ratio = float(numeric_mask.mean()) if len(y_numeric) else 0.0
+            task_type = 'classification' if (y.nunique() <= 10 or numeric_ratio < 0.8) else 'regression'
 
         if task_type == 'classification':
             y_enc = LabelEncoder().fit_transform(y.astype(str))

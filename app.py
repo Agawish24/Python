@@ -344,24 +344,36 @@ def forecast():
             return jsonify({'error': err}), 400
         value_col = body.get('value_column')
         date_col = body.get('date_column')
-        periods = int(body.get('periods', 10))
+        try:
+            periods = int(body.get('periods', 10))
+        except (TypeError, ValueError):
+            return jsonify({'error': 'periods must be an integer between 1 and 365'}), 400
         method = body.get('method', 'exponential')
+        if periods < 1 or periods > 365:
+            return jsonify({'error': 'periods must be between 1 and 365'}), 400
+        if method not in ('exponential', 'arima'):
+            return jsonify({'error': 'method must be either "exponential" or "arima"'}), 400
 
         if not value_col or value_col not in df.columns:
             return jsonify({'error': f'Value column "{value_col}" not found'}), 400
+        if date_col is not None and date_col not in df.columns:
+            return jsonify({'error': f'Date column "{date_col}" not found'}), 400
 
         # Sort by date column if provided, otherwise use input order
-        if date_col and date_col in df.columns:
+        if date_col:
             df_sorted = df.copy()
             df_sorted['_date_parsed'] = pd.to_datetime(df_sorted[date_col], errors='coerce')
             df_sorted['_val_parsed'] = pd.to_numeric(df_sorted[value_col], errors='coerce')
             # Drop rows where EITHER date or value is missing — keep them paired
             df_sorted = df_sorted.dropna(subset=['_date_parsed', '_val_parsed'])
             df_sorted = df_sorted.sort_values('_date_parsed')
+            df_sorted = df_sorted.replace([np.inf, -np.inf], np.nan).dropna(subset=['_date_parsed', '_val_parsed'])
+            df_sorted = df_sorted.sort_values('_date_parsed')
             series = df_sorted['_val_parsed'].reset_index(drop=True)
             date_index = df_sorted['_date_parsed'].reset_index(drop=True)
         else:
-            series = pd.to_numeric(df[value_col], errors='coerce').dropna()
+            numeric_values = pd.to_numeric(df[value_col], errors='coerce').replace([np.inf, -np.inf], np.nan)
+            series = numeric_values.dropna().reset_index(drop=True)
             date_index = None
         if len(series) < 4:
             return jsonify({'error': 'Need at least 4 data points for forecasting'}), 400

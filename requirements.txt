@@ -8,3 +8,4 @@ statsmodels==0.14.4
 scipy==1.15.3
 prophet==1.1.5
 xgboost==2.0.3
+gunicorn==23.0.0

@@ -906,7 +906,7 @@ def automl():
         from sklearn.linear_model import LogisticRegression, Ridge, Lasso
         from sklearn.svm import SVC, SVR
         from sklearn.neural_network import MLPClassifier, MLPRegressor
-        from sklearn.model_selection import cross_val_score
+        from sklearn.model_selection import cross_val_score, KFold, StratifiedKFold
         from sklearn.preprocessing import LabelEncoder, StandardScaler
 
         body = request.get_json()
@@ -1015,6 +1015,13 @@ def automl():
         except ImportError:
             pass
 
+        # Use reproducible shuffled folds so row ordering (e.g. grouped
+        # classes or chronological uploads) does not distort validation scores.
+        if task_type == 'classification':
+            cv_splitter = StratifiedKFold(n_splits=cv_folds, shuffle=True, random_state=42)
+        else:
+            cv_splitter = KFold(n_splits=cv_folds, shuffle=True, random_state=42)
+
         all_scores = {}
         model_details = {}
         best_model_name = None
@@ -1024,7 +1031,7 @@ def automl():
             # Wrap in pipeline: preprocess inside each CV fold
             pipe = Pipeline(steps=[('preprocessor', preprocessor), ('model', model)])
             try:
-                cv_scores = cross_val_score(pipe, X, y_enc, cv=cv_folds, scoring=scoring, n_jobs=max_workers)
+                cv_scores = cross_val_score(pipe, X, y_enc, cv=cv_splitter, scoring=scoring, n_jobs=max_workers)
                 mean_score = float(np.mean(cv_scores))
                 std_score = float(np.std(cv_scores))
                 all_scores[name] = round(mean_score, 4)

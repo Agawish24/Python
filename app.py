@@ -838,7 +838,10 @@ def root_cause():
             return jsonify({'error': f'Column {target_col} not found'}), 400
 
         numeric_cols = [c for c in df.select_dtypes(include=[np.number]).columns if c != target_col]
-        y = pd.to_numeric(df[target_col], errors='coerce').dropna()
+        target_values = pd.to_numeric(df[target_col], errors='coerce').replace([np.inf, -np.inf], np.nan)
+        y = target_values.dropna()
+        if len(y) < 2:
+            return jsonify({'error': 'Root-cause analysis requires at least 2 finite target observations'}), 400
 
         q1, q3 = y.quantile(0.25), y.quantile(0.75)
         iqr = q3 - q1

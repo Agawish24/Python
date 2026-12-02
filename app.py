@@ -529,6 +529,7 @@ def outliers():
             'outliers_found': int((preds == -1).sum()),
             'outlier_percentage': round(float((preds == -1).mean() * 100), 2),
             'outlier_indices': outlier_indices[:100],
+            'sample_indices': df_result.head(200).index.tolist(),
             'sample': df_result.head(200).to_dict(orient='records')
         })
     except Exception as e:

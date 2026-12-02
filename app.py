@@ -1660,12 +1660,16 @@ def explain():
         perm_on_held_out = len(X) > 50
         if perm_on_held_out:
             stratify_labels = y_enc if task_type == 'classification' else None
-            if stratify_labels is not None:
-                class_counts = pd.Series(stratify_labels).value_counts()
-                test_count = int(np.ceil(len(X) * 0.3))
-                if class_counts.min() < 2 or test_count < len(class_counts) or len(X) - test_count < len(class_counts):
-                    return jsonify({'error': 'Held-out permutation importance requires at least two samples per class and enough rows in both split partitions'}), 400
-            X_tr, X_te, y_tr, y_te = train_test_split(X, y_enc, test_size=0.3, random_state=42, stratify=stratify_labels)
+            if stratify_labels is not None and pd.Series(stratify_labels).value_counts().min() >= 2:
+                train_indices, test_indices = stratified_split_indices(y_enc, test_fraction=0.3, random_state=42)
+                X_tr, X_te = X.iloc[train_indices], X.iloc[test_indices]
+                y_tr, y_te = y_enc[train_indices], y_enc[test_indices]
+            else:
+                # Singleton classes cannot be stratified; retain a reproducible
+                # unstratified holdout and disclose the small-sample limitation.
+                X_tr, X_te, y_tr, y_te = train_test_split(
+                    X, y_enc, test_size=0.3, random_state=42
+                )
             model_for_perm = RandomForestClassifier(n_estimators=80, random_state=42) if task_type == 'classification' else RandomForestRegressor(n_estimators=80, random_state=42)
             model_for_perm.fit(X_tr, y_tr)
         else:

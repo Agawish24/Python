@@ -693,6 +693,9 @@ def prescriptive():
         optimize_for = data.get('optimize_for', 'maximize')
         feature_cols = data.get('feature_cols', [])
 
+        if optimize_for not in ('maximize', 'minimize'):
+            return jsonify({'error': 'optimize_for must be either "maximize" or "minimize"'}), 400
+
         if not rows:
             return jsonify({'error': 'rows required'}), 400
 

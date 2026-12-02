@@ -1414,16 +1414,23 @@ def anomaly_multi_method():
         # ── Method 4: DBSCAN ─────────────────────────────────────────────────
         dbscan_flags = np.zeros(n, dtype=bool)
         dbscan_succeeded = False
-        try:
-            X = df[numeric_cols].apply(pd.to_numeric, errors='coerce').fillna(0)
-            scaler2 = StandardScaler()
-            X_s2 = scaler2.fit_transform(X)
-            db = DBSCAN(eps=0.8, min_samples=max(3, int(n * 0.01)))
-            db_labels = db.fit_predict(X_s2)
-            dbscan_flags = db_labels == -1
-            dbscan_succeeded = True
-        except Exception:
-            pass
+        dbscan_skip_reason = None
+        # DBSCAN may require quadratic neighborhood memory. Skip it for large
+        # datasets while retaining the other anomaly methods.
+        DBSCAN_MAX_ROWS = 2000
+        if n > DBSCAN_MAX_ROWS:
+            dbscan_skip_reason = f'DBSCAN skipped above {DBSCAN_MAX_ROWS} rows to protect service resources; other methods still ran.'
+        else:
+            try:
+                X = df[numeric_cols].apply(pd.to_numeric, errors='coerce').fillna(0)
+                scaler2 = StandardScaler()
+                X_s2 = scaler2.fit_transform(X)
+                db = DBSCAN(eps=0.8, min_samples=max(3, int(n * 0.01)))
+                db_labels = db.fit_predict(X_s2)
+                dbscan_flags = db_labels == -1
+                dbscan_succeeded = True
+            except Exception:
+                dbscan_skip_reason = 'DBSCAN failed for this dataset; other methods still ran.'
 
         # ── Aggregate: confidence = fraction of methods agreeing ──────────────
         # Track which methods succeeded — failed methods don't count in denominator
@@ -1505,18 +1512,14 @@ def anomaly_multi_method():
 
         return jsonify({
             'methods': methods_succeeded,
+            'methods_skipped': ({'dbscan': dbscan_skip_reason} if dbscan_skip_reason else {}),
             'summary': {
                 'total_rows': n,
                 'anomalies_found': int(is_anomaly.sum()),
                 'anomaly_rate': round(float(is_anomaly.mean() * 100), 2),
                 'high_confidence': int((confidence >= 0.75).sum()),
                 'medium_confidence': int(((confidence >= 0.5) & (confidence < 0.75)).sum()),
-                'methods_agreement': {
-                    'zscore_flagged': int(zscore_flags.sum()),
-                    'iqr_flagged': int(iqr_flags.sum()),
-                    'isolation_forest_flagged': int(iso_flags.sum()),
-                    'dbscan_flagged': int(dbscan_flags.sum()),
-                },
+                'methods_agreement': methods_agreement,
                 'column_anomaly_counts': col_anomaly_counts,
                 'chart_column': chart_col,
             },

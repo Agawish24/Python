@@ -21,8 +21,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Compile Python application
-        run: python -m compileall -q app.py checker.py
+      - name: Compile standalone Python application and install dependencies
+        run: |
+          python -m compileall -q app.py checker.py
           pip install -r requirements.txt
           python -c "import flask, flask_cors, pandas, numpy, sklearn, statsmodels, scipy, prophet, xgboost; import app; print('Standalone ML imports OK')"
       - name: Smoke-test XGBoost CPU training

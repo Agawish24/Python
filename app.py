@@ -941,8 +941,23 @@ def root_cause():
 
         if target_col not in df.columns:
             return jsonify({'error': f'Column {target_col} not found'}), 400
-        if segment_col is not None and segment_col not in df.columns:
-            return jsonify({'error': f'Segment column {segment_col} not found'}), 400
+        if segment_col is not None:
+            if not isinstance(segment_col, str) or not segment_col.strip():
+                return jsonify({'error': 'segment_col must be a non-empty column name'}), 400
+            if segment_col not in df.columns:
+                return jsonify({'error': f'Segment column {segment_col} not found'}), 400
+            if segment_col == target_col:
+                return jsonify({'error': 'segment_col must be different from target_col'}), 400
+            segment_count = int(df[segment_col].nunique(dropna=True))
+            if segment_count < 2:
+                return jsonify({'error': 'segment_col must contain at least two distinct non-null groups'}), 400
+            segment_name = segment_col.lower()
+            identifier_like = segment_name in ('id', 'uuid', 'guid') or segment_name.endswith(('_id', '_uuid', '_guid', '_key'))
+            if identifier_like and segment_count > max(10, int(len(df) * 0.5)):
+                return jsonify({'error': 'Identifier-like columns are not valid segmentation dimensions; choose a categorical business attribute'}), 400
+            max_segments = min(100, max(20, int(len(df) * 0.5)))
+            if segment_count > max_segments:
+                return jsonify({'error': f'segment_col has too many distinct values ({segment_count}); use a lower-cardinality categorical column'}), 400
 
         numeric_cols = [c for c in df.select_dtypes(include=[np.number]).columns if c != target_col]
         target_values = pd.to_numeric(df[target_col], errors='coerce').replace([np.inf, -np.inf], np.nan)

@@ -621,21 +621,36 @@ def monte_carlo():
 def prophet_forecast():
     try:
         from prophet import Prophet
-        data = request.json
+        data = request.get_json(silent=True) or {}
         rows = data.get('rows', [])
         date_col = data.get('date_col')
         value_col = data.get('value_col')
-        periods = int(data.get('periods', 30))
+        try:
+            periods = int(data.get('periods', 30))
+        except (TypeError, ValueError):
+            return jsonify({'error': 'periods must be an integer between 1 and 3650'}), 400
         freq = data.get('freq', 'D')
 
-        if not rows or not date_col or not value_col:
-            return jsonify({'error': 'rows, date_col, value_col required'}), 400
+        if not isinstance(rows, list) or not rows or not date_col or not value_col:
+            return jsonify({'error': 'rows, date_col, and value_col are required'}), 400
+        if periods < 1 or periods > 3650:
+            return jsonify({'error': 'periods must be between 1 and 3650'}), 400
+        if not isinstance(freq, str) or not freq.strip():
+            return jsonify({'error': 'freq must be a valid pandas frequency string'}), 400
 
         df = pd.DataFrame(rows)
+        missing_columns = [column for column in (date_col, value_col) if column not in df.columns]
+        if missing_columns:
+            return jsonify({'error': f'Unknown forecast columns: {missing_columns}'}), 400
         df = df[[date_col, value_col]].rename(columns={date_col: 'ds', value_col: 'y'})
         df['ds'] = pd.to_datetime(df['ds'], errors='coerce')
         df['y'] = pd.to_numeric(df['y'], errors='coerce')
-        df = df.dropna()
+        df['y'] = df['y'].replace([np.inf, -np.inf], np.nan)
+        df = df.dropna().sort_values('ds').reset_index(drop=True)
+        try:
+            pd.tseries.frequencies.to_offset(freq)
+        except (TypeError, ValueError):
+            return jsonify({'error': 'freq must be a valid pandas frequency string'}), 400
 
         if len(df) < 10:
             return jsonify({'error': 'Need at least 10 data points for forecasting'}), 400

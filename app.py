@@ -2813,6 +2813,15 @@ def causal():
         ps_mean_treated, ps_mean_control = None, None
 
         if control_cols:
+            identifier_like_controls = [
+                col for col in control_cols
+                if (col.lower() in ('id', 'uuid', 'guid') or col.lower().endswith(('_id', '_uuid', '_guid', '_key')))
+                and df_valid[col].nunique(dropna=True) > max(50, int(len(df_valid) * 0.5))
+            ]
+            if identifier_like_controls:
+                return jsonify({
+                    'error': 'Identifier-like control columns should not be used as confounders. Exclude these columns: ' + ', '.join(identifier_like_controls[:10])
+                }), 400
             # Encode nominal covariates as one-hot columns; ordinal LabelEncoder
             # would impose a false numeric ordering on categories.
             Xc = df_valid[control_cols].copy()

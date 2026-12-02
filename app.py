@@ -1995,7 +1995,15 @@ def benchmark():
                 'SVM': SVC(random_state=42),
             }
         else:
-            y_enc = pd.to_numeric(y, errors='coerce').fillna(0).values
+            # Invalid regression targets are not observations: exclude them rather than
+            # silently converting malformed values to a real target value of zero.
+            y_numeric = pd.to_numeric(y, errors='coerce')
+            valid_target = y_numeric.notna() & np.isfinite(y_numeric.to_numpy(dtype=float))
+            if int(valid_target.sum()) < 10:
+                return jsonify({'error': 'Regression benchmarking requires at least 10 rows with finite numeric target values'}), 400
+            X = X.loc[valid_target].copy()
+            df = df.loc[valid_target].copy()
+            y_enc = y_numeric.loc[valid_target].to_numpy(dtype=float)
             cv_n = max(2, min(3, len(df) // 50))
             scoring = 'r2'
             base_models = {

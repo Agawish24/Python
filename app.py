@@ -290,7 +290,7 @@ def classification():
         if categorical_cols:
             categorical_pipeline = Pipeline(steps=[
                 ('imputer', SimpleImputer(strategy='most_frequent')),
-                ('onehot', OneHotEncoder(handle_unknown='ignore', sparse_output=False))
+                ('onehot', OneHotEncoder(handle_unknown='ignore', sparse_output=False, max_categories=50))
             ])
             transformers.append(('cat', categorical_pipeline, categorical_cols))
         preprocessor = ColumnTransformer(transformers=transformers, remainder='drop')
@@ -955,7 +955,7 @@ def automl():
         ])
         categorical_transformer = Pipeline(steps=[
             ('imputer', SimpleImputer(strategy='most_frequent')),
-            ('onehot', OneHotEncoder(handle_unknown='ignore', sparse_output=False))
+            ('onehot', OneHotEncoder(handle_unknown='ignore', sparse_output=False, max_categories=50))
         ])
         preprocessor = ColumnTransformer(transformers=[
             ('num', numeric_transformer, numeric_cols),
@@ -2316,7 +2316,7 @@ def benchmark():
         ])
         categorical_transformer = Pipeline(steps=[
             ('imputer', SimpleImputer(strategy='most_frequent')),
-            ('onehot', OneHotEncoder(handle_unknown='ignore', sparse_output=False))
+            ('onehot', OneHotEncoder(handle_unknown='ignore', sparse_output=False, max_categories=50))
         ])
         preprocessor = ColumnTransformer(transformers=[
             ('num', numeric_transformer, numeric_cols),

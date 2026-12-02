@@ -1839,7 +1839,9 @@ def bias_check():
         model.fit(X_train, y_train)
         y_pred = model.predict(X_test)
 
-        groups = np.unique(groups_test)
+        # pandas.unique supports mixed protected-group labels (e.g. numeric IDs
+        # and string categories) without NumPy's cross-type sorting failure.
+        groups = pd.unique(groups_test)
         group_metrics = []
         min_group_size = float('inf')
         for grp in groups:
@@ -2105,6 +2107,14 @@ def synthetic_generate():
                         return jsonify({'error': f'weights for {name} must be finite non-negative values matching categories'}), 400
                     if weights.ndim != 1 or len(weights) != len(cats) or not np.isfinite(weights).all() or (weights < 0).any() or weights.sum() <= 0:
                         return jsonify({'error': f'weights for {name} must be finite non-negative values matching categories and have a positive sum'}), 400
+            elif dtype == 'date':
+                try:
+                    start_date = pd.Timestamp(params.get('start', '2024-01-01'))
+                    end_date = pd.Timestamp(params.get('end', '2024-12-31'))
+                    if pd.isna(start_date) or pd.isna(end_date) or end_date < start_date:
+                        raise ValueError('invalid date range')
+                except Exception:
+                    return jsonify({'error': f'Date range for {name} must contain valid dates with end on or after start'}), 400
             elif dtype == 'boolean':
                 try:
                     rate = float(params.get('true_rate', 0.5))
@@ -2209,9 +2219,9 @@ def synthetic_generate():
                 stats[name] = dict(Counter(str(v) for v in vals).most_common(5))
 
         return jsonify({'rows': rows, 'n_rows': n_rows, 'schema': schema, 'stats': stats, 'template': template})
-    except Exception as e:
-        import traceback
-        return jsonify({'error': str(e), 'trace': traceback.format_exc()}), 500
+    except Exception:
+        logger.exception('synthetic generation error')
+        return jsonify({'error': 'Synthetic data generation failed. Check the schema and distribution parameters.'}), 500
 
 
 # ── Model Performance Benchmark ───────────────────────────────────────────────

@@ -2211,13 +2211,20 @@ def synthetic_templates():
 @app.route('/synthetic/generate', methods=['POST'])
 def synthetic_generate():
     try:
-        body = request.get_json() or {}
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({'error': 'Request body must be a JSON object'}), 400
         schema = body.get('schema', [])
-        try:
-            n_rows = int(body.get('n_rows', 100))
-            seed = int(body.get('seed', 42))
-        except (TypeError, ValueError, OverflowError):
+        raw_n_rows = body.get('n_rows', 100)
+        raw_seed = body.get('seed', 42)
+        def is_integer_input(value):
+            return not isinstance(value, bool) and (
+                isinstance(value, (int, np.integer)) or
+                (isinstance(value, str) and value.strip().lstrip('-').isdigit())
+            )
+        if not is_integer_input(raw_n_rows) or not is_integer_input(raw_seed):
             return jsonify({'error': 'n_rows and seed must be integers'}), 400
+        n_rows, seed = int(raw_n_rows), int(raw_seed)
         template = body.get('template')
         if not 1 <= n_rows <= 50000:
             return jsonify({'error': 'n_rows must be between 1 and 50000'}), 400
@@ -2229,6 +2236,8 @@ def synthetic_generate():
             schema = _get_template_schema(template)
         if not isinstance(schema, list) or not schema or len(schema) > 100:
             return jsonify({'error': 'Provide a schema array containing between 1 and 100 columns, or a valid template'}), 400
+        if n_rows * len(schema) > 1000000:
+            return jsonify({'error': 'Requested output exceeds the 1,000,000-cell generation limit; reduce rows or columns'}), 400
 
         allowed_types = {'numeric', 'integer', 'float', 'categorical', 'date', 'boolean', 'id'}
         allowed_distributions = {'uniform', 'normal', 'poisson', 'exponential'}
@@ -2244,11 +2253,11 @@ def synthetic_generate():
             if name in names:
                 return jsonify({'error': f'Duplicate schema column name: {name}'}), 400
             names.append(name)
-            if dtype not in allowed_types or not isinstance(params, dict):
+            if not isinstance(dtype, str) or dtype not in allowed_types or not isinstance(params, dict):
                 return jsonify({'error': f'Invalid type or params for column {name}'}), 400
             if dtype in ('numeric', 'integer', 'float'):
                 dist = spec.get('distribution') or params.get('distribution', 'uniform')
-                if dist not in allowed_distributions:
+                if not isinstance(dist, str) or dist not in allowed_distributions:
                     return jsonify({'error': f'Unsupported distribution for column {name}'}), 400
                 keys = {'uniform': ('min', 'max'), 'normal': ('mean', 'std'), 'poisson': ('lambda',), 'exponential': ('scale',)}[dist]
                 try:
@@ -2268,8 +2277,8 @@ def synthetic_generate():
             elif dtype == 'categorical':
                 cats = params.get('categories', ['A', 'B', 'C'])
                 weights = params.get('weights')
-                if not isinstance(cats, list) or not cats or len(cats) > 1000:
-                    return jsonify({'error': f'categories for {name} must be a non-empty list of at most 1000 values'}), 400
+                if not isinstance(cats, list) or not cats or len(cats) > 1000 or any(not isinstance(value, (str, int, float, bool)) or (isinstance(value, float) and not np.isfinite(value)) for value in cats):
+                    return jsonify({'error': f'categories for {name} must be a non-empty list of at most 1000 scalar values'}), 400
                 if weights is not None:
                     try:
                         weights = np.asarray(weights, dtype=float)
@@ -2341,7 +2350,10 @@ def synthetic_generate():
 
             elif dtype == 'id':
                 prefix = p.get('prefix', 'ID')
-                start_val = int(p.get('start', 1000))
+                raw_start = p.get('start', 1000)
+                if not isinstance(prefix, str) or len(prefix) > 32 or not is_integer_input(raw_start):
+                    return jsonify({'error': f'ID prefix/start parameters for {name} are invalid'}), 400
+                start_val = int(raw_start)
                 col_data[name] = [f'{prefix}_{start_val + i}' for i in range(n_rows)]
             else:
                 col_data[name] = [f'{name}_{i}' for i in range(n_rows)]

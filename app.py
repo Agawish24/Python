@@ -742,7 +742,7 @@ def prescriptive():
             return jsonify({'error': 'No usable numeric feature columns found. '
                                      'Your dataset needs at least one numeric column besides the target.'}), 400
 
-        df_clean = df[feature_cols + [target_col]].dropna()
+        df_clean = df[feature_cols + [target_col]].replace([np.inf, -np.inf], np.nan).dropna()
         if len(df_clean) < 10:
             return jsonify({'error': 'Insufficient data after cleaning (need ≥ 10 rows with non-null numeric values)'}), 400
 

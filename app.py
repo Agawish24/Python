@@ -1041,6 +1041,15 @@ def automl():
                 all_scores[name] = None
                 model_details[name] = {'error': str(model_err)}
 
+        if best_model_name is None:
+            return jsonify({
+                'error': 'All candidate models failed during cross-validation. Check feature types, missing values, and target distribution.',
+                'all_scores': all_scores,
+                'model_details': model_details,
+                'task_type': task_type,
+                'sample_size': len(df_clean),
+            }), 422
+
         # Fit winner on full data for feature importance
         feature_importance = {}
         if best_model_name:

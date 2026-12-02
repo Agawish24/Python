@@ -1761,6 +1761,7 @@ def explain():
         if len(set(feature_cols)) != len(feature_cols):
             return jsonify({'error': 'feature_cols must not contain duplicates'}), 400
         task_type = body.get('task_type', 'auto')
+        requested_positive_class = body.get('positive_class')
 
         df = pd.DataFrame(rows)
         ok, err = validate_df(df, min_rows=10, context='explain')
@@ -1805,11 +1806,18 @@ def explain():
             numeric_ratio = float(numeric_mask.mean()) if len(y_numeric) else 0.0
             task_type = 'classification' if (unique_vals <= 10 or numeric_ratio < 0.8) else 'regression'
 
+        positive_class_label = None
+        positive_class_idx = None
         if task_type == 'classification':
             le_y = LabelEncoder()
             y_enc = le_y.fit_transform(y.astype(str))
             if len(np.unique(y_enc)) < 2:
                 return jsonify({'error': 'Classification requires at least two target classes'}), 400
+            class_labels = le_y.classes_.tolist()
+            positive_class_label = str(requested_positive_class) if requested_positive_class is not None else str(y.astype(str).value_counts().idxmax())
+            if positive_class_label not in class_labels:
+                return jsonify({'error': f'positive_class must be one of: {class_labels}'}), 400
+            positive_class_idx = class_labels.index(positive_class_label)
             model_estimator = RandomForestClassifier(n_estimators=80, random_state=42)
         else:
             y_numeric = pd.to_numeric(y, errors='coerce')
@@ -1949,7 +1957,7 @@ def explain():
             for v in vals:
                 X_tmp[feat] = v
                 if task_type == 'classification':
-                    pdp.append(round(float(model.predict_proba(X_tmp)[:, 1].mean()), 4))
+                    pdp.append(round(float(model.predict_proba(X_tmp)[:, positive_class_idx].mean()), 4))
                 else:
                     pdp.append(round(float(model.predict(X_tmp).mean()), 4))
             partial_dependence[feat] = [{'x': round(float(v), 4), 'y': p} for v, p in zip(vals, pdp)]
@@ -1959,14 +1967,14 @@ def explain():
             'permutation_importance': perm_importance,
             'local_explanations': local_explanations,
             'partial_dependence': partial_dependence,
-            'partial_dependence_target': str(le_y.classes_[1]) if task_type == 'classification' and len(le_y.classes_) > 1 else (target_col if task_type == 'regression' else None),
+            'partial_dependence_target': positive_class_label if task_type == 'classification' else (target_col if task_type == 'regression' else None),
             'model': 'RandomForest',
             'method': 'perturbation_based',  # NOT SHAP
             'methodology_notes': [
                 'Global importance: Random Forest impurity (MDI), aggregated from one-hot columns; still susceptible to split-selection bias',
                 'Permutation importance: computed on held-out validation split (no data leakage) for datasets >50 rows; for smaller datasets, computed on training data (less reliable)',
                 'Local explanations: numeric mean-substitution and categorical mode-substitution perturbations — contributions may not sum exactly to prediction',
-                'Partial dependence: generated only for numeric features; categorical features are excluded',
+                'Partial dependence: classification uses the selected class probability; regression uses the predicted numeric value; categorical features are excluded',
                 'This is NOT SHAP. Values are approximations for directional insight only.',
             ],
             'task_type': task_type,

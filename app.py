@@ -2099,25 +2099,25 @@ def causal():
             return jsonify({'error': f'Treatment column must be binary (exactly 2 unique values), found {len(unique_t)}'}), 400
         T = (t_vals == unique_t[1]).astype(int).values  # Second unique value = treated
 
-        # Validate outcome is numeric, drop invalid rows instead of filling with 0
+        # Validate outcome is numeric and finite; infinities are not valid observations.
         Y_raw = pd.to_numeric(df[outcome_col], errors='coerce')
-        valid_outcome = Y_raw.notna()
+        valid_outcome = Y_raw.notna() & np.isfinite(Y_raw.to_numpy(dtype=float))
         if valid_outcome.sum() < 20:
-            return jsonify({'error': 'Outcome column has too few valid numeric values'}), 400
+            return jsonify({'error': 'Outcome column has too few valid finite numeric values'}), 400
 
         # Keep only rows with valid treatment and outcome
         valid_mask = t_vals.notna() & valid_outcome
         df_valid = df[valid_mask].copy()
         T = T[valid_mask]
-        Y = Y_raw[valid_mask].values
+        Y = Y_raw[valid_mask].to_numpy(dtype=float)
 
         t_mask = T == 1
         c_mask = T == 0
         n_treated = int(t_mask.sum())
         n_control = int(c_mask.sum())
 
-        if n_treated == 0 or n_control == 0:
-            return jsonify({'error': 'Treatment or control group is empty after validation'}), 400
+        if len(Y) < 20 or n_treated < 2 or n_control < 2:
+            return jsonify({'error': 'Causal inference requires at least 20 valid rows and at least 2 observations in each treatment group'}), 400
 
         naive_ate = round(float(Y[t_mask].mean() - Y[c_mask].mean()), 4)
 

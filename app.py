@@ -1096,13 +1096,25 @@ def anomaly_stream():
     try:
         body = request.get_json()
         data = body.get('data', [])
-        threshold = float(body.get('threshold', 2.5))
-        window = int(body.get('window', 10))
+        try:
+            threshold = float(body.get('threshold', 2.5))
+            window = int(body.get('window', 10))
+        except (TypeError, ValueError):
+            return jsonify({'error': 'threshold must be numeric and window must be an integer'}), 400
 
         if not data:
             return jsonify({'error': 'data array required'}), 400
+        if not np.isfinite(threshold) or threshold <= 0:
+            return jsonify({'error': 'threshold must be finite and greater than 0'}), 400
+        if window < 2:
+            return jsonify({'error': 'window must be at least 2'}), 400
 
-        series = np.array([float(x) for x in data], dtype=float)
+        try:
+            series = np.asarray(data, dtype=float)
+        except (TypeError, ValueError):
+            return jsonify({'error': 'data must contain only numeric observations'}), 400
+        if series.ndim != 1 or len(series) < 2 or not np.isfinite(series).all():
+            return jsonify({'error': 'data must contain at least 2 finite numeric observations'}), 400
         anomalies = []
         scores = []
 

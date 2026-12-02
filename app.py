@@ -2245,7 +2245,7 @@ def synthetic_generate():
 @app.route('/benchmark', methods=['POST'])
 def benchmark():
     try:
-        from sklearn.model_selection import cross_val_score
+        from sklearn.model_selection import cross_val_score, KFold, StratifiedKFold
         from sklearn.svm import SVC, SVR
         from sklearn.ensemble import GradientBoostingClassifier, GradientBoostingRegressor
         from sklearn.linear_model import Ridge, Lasso
@@ -2352,6 +2352,13 @@ def benchmark():
                 'Lasso Regression': Lasso(),
             }
 
+        # Deterministic shuffled folds prevent source-row ordering from
+        # distorting benchmark cross-validation scores.
+        if task_type == 'classification':
+            cv_splitter = StratifiedKFold(n_splits=cv_n, shuffle=True, random_state=42)
+        else:
+            cv_splitter = KFold(n_splits=cv_n, shuffle=True, random_state=42)
+
         results = []
         for mname, model in base_models.items():
             # Wrap in pipeline: preprocess inside each CV fold
@@ -2377,7 +2384,7 @@ def benchmark():
                 pred_t = 0
 
             try:
-                scores = cross_val_score(pipe, X, y_enc, cv=cv_n, scoring=scoring, n_jobs=max_workers)
+                scores = cross_val_score(pipe, X, y_enc, cv=cv_splitter, scoring=scoring, n_jobs=max_workers)
                 cv_mean, cv_std = round(float(scores.mean()), 4), round(float(scores.std()), 4)
                 cv_failed = False
             except Exception as e:

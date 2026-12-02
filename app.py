@@ -2239,5 +2239,5 @@ def causal():
 
 
 if __name__ == '__main__':
-    port = int(_os.environ.get('PORT', 8000))
+    port = int(_os.environ.get('PYTHON_PORT', 8000))
     app.run(host='0.0.0.0', port=port, debug=False)

@@ -1156,19 +1156,37 @@ def geo_cluster():
     try:
         body = request.get_json()
         points = body.get('points', [])
-        n_clusters = int(body.get('n_clusters', 5))
         algorithm = body.get('algorithm', 'kmeans')
 
-        if not points:
-            return jsonify({'error': 'points array required'}), 400
-
-        coords = np.array([[p['lat'], p['lng']] for p in points], dtype=float)
+        if not isinstance(points, list) or len(points) < 2:
+            return jsonify({'error': 'points must contain at least 2 coordinate objects'}), 400
+        if algorithm not in ('kmeans', 'dbscan'):
+            return jsonify({'error': 'algorithm must be either "kmeans" or "dbscan"'}), 400
+        try:
+            coords = np.asarray([[p['lat'], p['lng']] for p in points], dtype=float)
+        except (KeyError, TypeError, ValueError, IndexError):
+            return jsonify({'error': 'Each point must contain numeric lat and lng values'}), 400
+        if coords.shape != (len(points), 2) or not np.isfinite(coords).all():
+            return jsonify({'error': 'Coordinates must be finite latitude/longitude pairs'}), 400
+        if ((coords[:, 0] < -90) | (coords[:, 0] > 90)).any() or ((coords[:, 1] < -180) | (coords[:, 1] > 180)).any():
+            return jsonify({'error': 'Latitude must be between -90 and 90 and longitude between -180 and 180'}), 400
 
         if algorithm == 'dbscan':
-            eps = float(body.get('eps', 0.5))
+            try:
+                eps = float(body.get('eps', 0.5))
+            except (TypeError, ValueError):
+                return jsonify({'error': 'DBSCAN eps must be numeric'}), 400
+            if not np.isfinite(eps) or eps <= 0:
+                return jsonify({'error': 'DBSCAN eps must be finite and greater than 0'}), 400
             model = DBSCAN(eps=eps, min_samples=3)
         else:
-            model = KMeans(n_clusters=min(n_clusters, len(coords)), random_state=42, n_init=10)
+            try:
+                n_clusters = int(body.get('n_clusters', 5))
+            except (TypeError, ValueError):
+                return jsonify({'error': 'n_clusters must be an integer'}), 400
+            if n_clusters < 2 or n_clusters > len(coords):
+                return jsonify({'error': f'n_clusters must be between 2 and {len(coords)}'}), 400
+            model = KMeans(n_clusters=n_clusters, random_state=42, n_init=10)
 
         labels = model.fit_predict(coords)
         unique_labels, counts = np.unique(labels, return_counts=True)

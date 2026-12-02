@@ -23,5 +23,7 @@ jobs:
           python-version: '3.11'
       - name: Compile Python application
         run: python -m compileall -q app.py checker.py
+          pip install -r requirements.txt
+          python -c "import flask, flask_cors, pandas, numpy, sklearn, statsmodels, scipy, prophet, xgboost; import app; print('Standalone ML imports OK')"
       - name: Validate Railway configuration
         run: python -m json.tool railway.json > /dev/null

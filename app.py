@@ -2161,7 +2161,8 @@ def synthetic_generate():
             elif dtype == 'date':
                 s = pd.Timestamp(p.get('start', '2024-01-01'))
                 e = pd.Timestamp(p.get('end', '2024-12-31'))
-                days = max(int((e - s).days), 1)
+                # Include the configured end date; randint's upper bound is exclusive.
+                days = int((e - s).days) + 1
                 offs = np.sort(rng.integers(0, days, n_rows))
                 col_data[name] = [(s + pd.Timedelta(days=int(d))).strftime('%Y-%m-%d') for d in offs]
 

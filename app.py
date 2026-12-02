@@ -1329,12 +1329,14 @@ def anomaly_multi_method():
 
         # Cap for performance, then replace non-finite values with per-column medians.
         df = df.head(5000).copy()
+        usable_numeric_cols = []
         for col in numeric_cols:
             values = pd.to_numeric(df[col], errors='coerce').replace([np.inf, -np.inf], np.nan)
             if values.notna().sum() == 0:
-                numeric_cols.remove(col)
                 continue
             df[col] = values.fillna(values.median())
+            usable_numeric_cols.append(col)
+        numeric_cols = usable_numeric_cols
         if not numeric_cols:
             return jsonify({'error': 'Selected columns contain no finite numeric observations'}), 400
         n = len(df)

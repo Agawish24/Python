@@ -389,7 +389,14 @@ def forecast():
             forecast_vals = fitted.forecast(periods)
             conf_int = None
 
-        historical = [{'index': int(i), 'value': float(v), 'date': str(date_index.iloc[i]) if date_index is not None else None} for i, v in enumerate(series.values[-50:])]
+        history_values = series.values[-50:]
+        history_dates = date_index.iloc[-50:].tolist() if date_index is not None else [None] * len(history_values)
+        history_start = len(series) - len(history_values)
+        historical = [
+            {'index': int(history_start + i), 'value': float(value),
+             'date': str(history_dates[i]) if history_dates[i] is not None else None}
+            for i, value in enumerate(history_values)
+        ]
         forecast_list = [{'index': int(len(series) + i), 'value': round(float(v), 4)} for i, v in enumerate(forecast_vals)]
 
         return jsonify({
@@ -516,7 +523,7 @@ def monte_carlo():
                 return jsonify({'error': f'Variable {name} sigma must be greater than 0'}), 400
 
             if dist == 'normal':
-                sigma = base * unc if unc <= 1 else unc
+                sigma = abs(base) * unc if unc <= 1 else unc
                 samples = np.random.normal(base, max(sigma, 1e-9), iterations)
             elif dist == 'uniform':
                 samples = np.random.uniform(lo, hi, iterations)

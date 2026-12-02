@@ -71,6 +71,25 @@ def validate_df(df, min_rows=2, required_numeric=0, context='endpoint'):
             return False, f'{context}: need at least {required_numeric} numeric column(s), found {n_numeric}'
     return True, None
 
+def stratified_split_indices(y, test_fraction=0.2, random_state=42):
+    """Create deterministic train/test indices with every class in both sets."""
+    labels = np.asarray(y)
+    classes, counts = np.unique(labels, return_counts=True)
+    if len(classes) < 2 or counts.min() < 2:
+        raise ValueError('Each class needs at least two samples for a stratified split')
+    rng = np.random.RandomState(random_state)
+    train_indices, test_indices = [], []
+    for class_label in classes:
+        indices = np.flatnonzero(labels == class_label)
+        rng.shuffle(indices)
+        test_count = max(1, int(np.ceil(len(indices) * test_fraction)))
+        test_count = min(test_count, len(indices) - 1)
+        test_indices.extend(indices[:test_count].tolist())
+        train_indices.extend(indices[test_count:].tolist())
+    rng.shuffle(train_indices)
+    rng.shuffle(test_indices)
+    return np.asarray(train_indices, dtype=int), np.asarray(test_indices, dtype=int)
+
 def df_from_rows(rows):
     df = pd.DataFrame(rows)
     for col in df.columns:

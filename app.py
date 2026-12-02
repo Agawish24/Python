@@ -314,13 +314,13 @@ def classification():
             transformers.append(('cat', categorical_pipeline, categorical_cols))
         preprocessor = ColumnTransformer(transformers=transformers, remainder='drop')
 
-        # Ensure both train and test partitions can contain every class.
-        test_count = max(int(np.ceil(len(df_clean) * 0.2)), n_classes)
-        if len(df_clean) - test_count < n_classes:
-            return jsonify({'error': 'Not enough rows to place every target class in both train and test sets'}), 400
-        X_train, X_test, y_train, y_test = train_test_split(
-            X, y, test_size=test_count, random_state=42, stratify=y
-        )
+        # Allocate samples within each class so rare classes appear in both sets.
+        try:
+            train_indices, test_indices = stratified_split_indices(y, test_fraction=0.2, random_state=42)
+        except ValueError as split_error:
+            return jsonify({'error': str(split_error)}), 400
+        X_train, X_test = X.iloc[train_indices], X.iloc[test_indices]
+        y_train, y_test = y[train_indices], y[test_indices]
 
         if model_type == 'logistic':
             model = LogisticRegression(random_state=42, max_iter=1000)

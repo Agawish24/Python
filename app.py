@@ -937,7 +937,7 @@ def automl():
         if not feature_cols:
             return jsonify({'error': 'No valid feature columns provided'}), 400
 
-        df_clean = df[feature_cols + [target_col]].dropna()
+        df_clean = df[feature_cols + [target_col]].replace([np.inf, -np.inf], np.nan).dropna()
         if len(df_clean) < 20:
             return jsonify({'error': 'Need at least 20 rows for AutoML'}), 400
 

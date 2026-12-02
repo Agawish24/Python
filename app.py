@@ -1629,6 +1629,8 @@ def explain():
         y = df[target_col].copy()
         categorical_cols = list(X.select_dtypes(include=['object', 'category', 'bool']).columns)
         numeric_cols = [col for col in feature_cols if col not in categorical_cols]
+        for col in categorical_cols:
+            X[col] = X[col].map(lambda value: str(value) if pd.notna(value) else np.nan)
         for col in numeric_cols:
             X[col] = pd.to_numeric(X[col], errors='coerce').replace([np.inf, -np.inf], np.nan)
         empty_features = [col for col in feature_cols if X[col].isna().all()]
@@ -1783,10 +1785,10 @@ def explain():
             'model': 'RandomForest',
             'method': 'perturbation_based',  # NOT SHAP
             'methodology_notes': [
-                'Global importance: Random Forest impurity (MDI) — can be biased toward high-cardinality features',
+                'Global importance: Random Forest impurity (MDI), aggregated from one-hot columns; still susceptible to split-selection bias',
                 'Permutation importance: computed on held-out validation split (no data leakage) for datasets >50 rows; for smaller datasets, computed on training data (less reliable)',
                 'Local explanations: numeric mean-substitution and categorical mode-substitution perturbations — contributions may not sum exactly to prediction',
-                'Partial dependence: generated only for numeric features; categorical encoded values are excluded',
+                'Partial dependence: generated only for numeric features; categorical features are excluded',
                 'This is NOT SHAP. Values are approximations for directional insight only.',
             ],
             'task_type': task_type,

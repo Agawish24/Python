@@ -1249,14 +1249,20 @@ def pivot_compute():
         if not group_fields:
             group_fields = [df.columns[0]]
 
-        valid_cols = [c for c in group_fields if c in df.columns]
+        if any(not isinstance(c, str) or c not in df.columns for c in group_fields):
+            return jsonify({'error': 'One or more grouping columns do not exist in the data'}), 400
+        valid_cols = list(dict.fromkeys(group_fields))
         if not valid_cols:
             return jsonify({'error': 'No valid grouping columns found'}), 400
 
-        agg_map = {'sum': 'sum', 'mean': 'mean', 'count': 'count', 'min': 'min', 'max': 'max', 'median': 'median'}
-        agg_fn = agg_map.get(agg, 'sum')
+        values = pd.to_numeric(df[value_field], errors='coerce').replace([np.inf, -np.inf], np.nan)
+        if agg != 'count' and values.notna().sum() == 0:
+            return jsonify({'error': f'Value column "{value_field}" must contain numeric values for {agg} aggregation'}), 400
+        df = df.copy()
+        df[value_field] = values
+        agg_fn = agg
 
-        grouped = df.groupby(valid_cols)[value_field].agg(agg_fn).reset_index()
+        grouped = df.groupby(valid_cols, dropna=False)[value_field].agg(agg_fn).reset_index()
 
         result_rows = []
         for _, row in grouped.iterrows():

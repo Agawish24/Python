@@ -1028,9 +1028,9 @@ def automl():
         try:
             import xgboost as xgb
             if task_type == 'classification':
-                base_models['XGBoost'] = xgb.XGBClassifier(n_estimators=50, max_depth=4, random_state=42, eval_metric='logloss', verbosity=0)
+                base_models['XGBoost'] = xgb.XGBClassifier(n_estimators=50, max_depth=4, random_state=42, eval_metric='logloss', verbosity=0, n_jobs=1)
             else:
-                base_models['XGBoost'] = xgb.XGBRegressor(n_estimators=50, max_depth=4, random_state=42, verbosity=0)
+                base_models['XGBoost'] = xgb.XGBRegressor(n_estimators=50, max_depth=4, random_state=42, verbosity=0, n_jobs=1)
         except ImportError:
             pass
 

@@ -914,7 +914,14 @@ def automl():
         target_col = body.get('target_col')
         feature_cols = body.get('feature_cols', [])
         task_type = body.get('task_type', 'classification')
-        max_workers = int(body.get('max_workers', 1))  # Limit CPU usage
+        try:
+            max_workers = int(body.get('max_workers', 1))
+        except (TypeError, ValueError):
+            return jsonify({'error': 'max_workers must be an integer between 1 and 4'}), 400
+        if max_workers < 1 or max_workers > 4:
+            return jsonify({'error': 'max_workers must be between 1 and 4'}), 400
+        if task_type not in ('classification', 'regression'):
+            return jsonify({'error': 'task_type must be either "classification" or "regression"'}), 400
 
         df = df_from_rows(data)
         if target_col not in df.columns:

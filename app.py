@@ -2512,7 +2512,12 @@ def causal():
             Xc = df_valid[control_cols].copy()
             categorical_cols = []
             for col in Xc.columns:
-                if not pd.api.types.is_numeric_dtype(Xc[col]):
+                is_categorical = (
+                    not pd.api.types.is_numeric_dtype(Xc[col])
+                    or pd.api.types.is_bool_dtype(Xc[col])
+                    or Xc[col].nunique(dropna=True) <= 10
+                )
+                if is_categorical:
                     categorical_cols.append(col)
                     Xc[col] = Xc[col].astype('string').fillna('__MISSING__').astype(str)
                 else:

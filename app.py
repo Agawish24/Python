@@ -1234,6 +1234,10 @@ def pivot_compute():
         value_field = body.get('value')
         agg = body.get('agg', 'sum')
 
+        if not isinstance(row_fields, list) or not isinstance(col_fields, list):
+            return jsonify({'error': 'rows and cols must be lists of column names'}), 400
+        if not isinstance(agg, str) or agg not in ('sum', 'mean', 'count', 'min', 'max', 'median'):
+            return jsonify({'error': 'agg must be one of: sum, mean, count, min, max, median'}), 400
         if not data or not value_field:
             return jsonify({'error': 'data and value field required'}), 400
 

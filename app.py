@@ -1467,7 +1467,7 @@ def anomaly_multi_method():
                 'confidence': round(float(confidence[i]), 4),
                 'methods_detected': methods_hit,
                 'columns_affected': affected_cols,
-                'isolation_score': round(float(iso_scores[i]), 4),
+                'isolation_score': round(float(iso_scores[i]), 4) if iso_succeeded else None,
                 'zscore_by_col': {c: round(float(zscore_values[c][i]), 3) for c in numeric_cols[:5]},
                 'row': row_dict,
             })

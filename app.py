@@ -356,17 +356,22 @@ def classification():
 @app.route('/analytics/forecast', methods=['POST'])
 def forecast():
     try:
-        body = request.get_json()
-        df = df_from_rows(body.get('data', []))
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({'error': 'Request body must be a JSON object'}), 400
+        rows = body.get('data', [])
+        if not isinstance(rows, list) or not rows or any(not isinstance(row, dict) for row in rows):
+            return jsonify({'error': 'data must be a non-empty array of objects'}), 400
+        df = df_from_rows(rows)
         ok, err = validate_df(df, min_rows=4, context='forecast')
         if not ok:
             return jsonify({'error': err}), 400
         value_col = body.get('value_column')
         date_col = body.get('date_column')
-        try:
-            periods = int(body.get('periods', 10))
-        except (TypeError, ValueError):
+        raw_periods = body.get('periods', 10)
+        if isinstance(raw_periods, bool) or not (isinstance(raw_periods, int) or (isinstance(raw_periods, str) and raw_periods.strip().isdigit())):
             return jsonify({'error': 'periods must be an integer between 1 and 365'}), 400
+        periods = int(raw_periods)
         method = body.get('method', 'exponential')
         if periods < 1 or periods > 365:
             return jsonify({'error': 'periods must be between 1 and 365'}), 400
@@ -658,17 +663,19 @@ def monte_carlo():
 def prophet_forecast():
     try:
         from prophet import Prophet
-        data = request.get_json(silent=True) or {}
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({'error': 'Request body must be a JSON object'}), 400
         rows = data.get('rows', [])
         date_col = data.get('date_col')
         value_col = data.get('value_col')
-        try:
-            periods = int(data.get('periods', 30))
-        except (TypeError, ValueError):
+        raw_periods = data.get('periods', 30)
+        if isinstance(raw_periods, bool) or not (isinstance(raw_periods, int) or (isinstance(raw_periods, str) and raw_periods.strip().isdigit())):
             return jsonify({'error': 'periods must be an integer between 1 and 3650'}), 400
+        periods = int(raw_periods)
         freq = data.get('freq', 'D')
 
-        if not isinstance(rows, list) or not rows or not date_col or not value_col:
+        if not isinstance(rows, list) or not rows or any(not isinstance(row, dict) for row in rows) or not isinstance(date_col, str) or not date_col or not isinstance(value_col, str) or not value_col:
             return jsonify({'error': 'rows, date_col, and value_col are required'}), 400
         if periods < 1 or periods > 3650:
             return jsonify({'error': 'periods must be between 1 and 3650'}), 400

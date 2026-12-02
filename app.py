@@ -2487,7 +2487,17 @@ def causal():
                     Xc[col] = pd.to_numeric(Xc[col], errors='coerce').replace([np.inf, -np.inf], np.nan)
                     median = Xc[col].median()
                     Xc[col] = Xc[col].fillna(median if pd.notna(median) else 0)
-            Xc = pd.get_dummies(Xc, columns=categorical_cols, dtype=float).astype(float)
+            high_cardinality = [
+                col for col in categorical_cols
+                if Xc[col].nunique(dropna=True) > 50
+            ]
+            if high_cardinality:
+                return jsonify({
+                    'error': 'Causal inference cannot safely one-hot encode high-cardinality control columns. Exclude or group these columns: ' + ', '.join(high_cardinality[:10])
+                }), 400
+            Xc = pd.get_dummies(
+                Xc, columns=categorical_cols, drop_first=True, dtype=float
+            ).astype(float)
             Xc = Xc.to_numpy()
 
             # IPW estimation (independent of regression)

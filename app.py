@@ -2240,14 +2240,38 @@ def causal():
 
         cov_balance = []
         for col in control_cols[:8]:
-            if col in df_valid.columns:
-                vals = pd.to_numeric(df_valid[col], errors='coerce').fillna(0).values
-                tm, cm = float(vals[t_mask].mean()), float(vals[c_mask].mean())
-                psd = float(vals.std()) if vals.std() > 0 else 1
-                std_diff = round((tm - cm) / psd, 4)
+            if col not in df_valid.columns:
+                continue
+            series = df_valid[col]
+            if pd.api.types.is_numeric_dtype(series):
+                vals = pd.to_numeric(series, errors='coerce').replace([np.inf, -np.inf], np.nan)
+                median = vals.median()
+                vals = vals.fillna(median if pd.notna(median) else 0).to_numpy(dtype=float)
+                treated_vals, control_vals = vals[t_mask], vals[c_mask]
+                tm, cm = float(treated_vals.mean()), float(control_vals.mean())
+                pooled_sd = float(np.sqrt((treated_vals.var(ddof=1) + control_vals.var(ddof=1)) / 2)) if len(treated_vals) > 1 and len(control_vals) > 1 else 0.0
+                std_diff = (tm - cm) / pooled_sd if pooled_sd > 0 else (0.0 if tm == cm else float('inf'))
                 cov_balance.append({
                     'covariate': col, 'treated_mean': round(tm, 4), 'control_mean': round(cm, 4),
-                    'std_diff': std_diff, 'balanced': abs(std_diff) < 0.1,
+                    'std_diff': round(std_diff, 4) if np.isfinite(std_diff) else None,
+                    'balanced': bool(abs(std_diff) < 0.1),
+                })
+            else:
+                categories = series.astype('string').fillna('__MISSING__').astype(str)
+                category_diffs = {}
+                for category in categories.unique():
+                    indicator = (categories == category).to_numpy(dtype=float)
+                    treated_rate, control_rate = float(indicator[t_mask].mean()), float(indicator[c_mask].mean())
+                    treated_var = float(indicator[t_mask].var(ddof=1)) if n_treated > 1 else 0.0
+                    control_var = float(indicator[c_mask].var(ddof=1)) if n_control > 1 else 0.0
+                    pooled_sd = float(np.sqrt((treated_var + control_var) / 2))
+                    diff = (treated_rate - control_rate) / pooled_sd if pooled_sd > 0 else (0.0 if treated_rate == control_rate else float('inf'))
+                    category_diffs[str(category)] = round(diff, 4) if np.isfinite(diff) else None
+                max_abs_diff = max((abs(v) for v in category_diffs.values() if v is not None), default=float('inf'))
+                cov_balance.append({
+                    'covariate': col, 'category_std_diffs': category_diffs,
+                    'std_diff': round(max_abs_diff, 4) if np.isfinite(max_abs_diff) else None,
+                    'balanced': bool(max_abs_diff < 0.1),
                 })
 
         direction = 'positive' if naive_ate > 0 else ('negative' if naive_ate < 0 else 'neutral')

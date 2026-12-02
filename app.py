@@ -2126,10 +2126,20 @@ def causal():
         ps_mean_treated, ps_mean_control = None, None
 
         if control_cols:
+            # Encode nominal covariates as one-hot columns; ordinal LabelEncoder
+            # would impose a false numeric ordering on categories.
             Xc = df_valid[control_cols].copy()
-            for col in Xc.select_dtypes(include='object').columns:
-                Xc[col] = LabelEncoder().fit_transform(Xc[col].astype(str))
-            Xc = Xc.fillna(Xc.mean(numeric_only=True)).fillna(0).values
+            categorical_cols = []
+            for col in Xc.columns:
+                if not pd.api.types.is_numeric_dtype(Xc[col]):
+                    categorical_cols.append(col)
+                    Xc[col] = Xc[col].astype('string').fillna('__MISSING__').astype(str)
+                else:
+                    Xc[col] = pd.to_numeric(Xc[col], errors='coerce').replace([np.inf, -np.inf], np.nan)
+                    median = Xc[col].median()
+                    Xc[col] = Xc[col].fillna(median if pd.notna(median) else 0)
+            Xc = pd.get_dummies(Xc, columns=categorical_cols, dtype=float).astype(float)
+            Xc = Xc.to_numpy()
 
             # IPW estimation (independent of regression)
             try:
@@ -2177,10 +2187,7 @@ def causal():
                     # Bootstrap IPW ATE
                     try:
                         prop_b = LogisticRegression(max_iter=200, random_state=42)
-                        Xcb = df_valid.iloc[idx][control_cols].copy()
-                        for col in Xcb.select_dtypes(include='object').columns:
-                            Xcb[col] = LabelEncoder().fit_transform(Xcb[col].astype(str))
-                        Xcb = Xcb.fillna(Xcb.mean(numeric_only=True)).fillna(0).values
+                        Xcb = Xc[idx]
                         prop_b.fit(Xcb, tb)
                         ps_b_raw = prop_b.predict_proba(Xcb)[:, 1]
                         # Check overlap on unclipped bootstrap scores
@@ -2197,10 +2204,7 @@ def causal():
                 elif use_reg:
                     # Bootstrap regression-adjusted ATE
                     try:
-                        Xcb = df_valid.iloc[idx][control_cols].copy()
-                        for col in Xcb.select_dtypes(include='object').columns:
-                            Xcb[col] = LabelEncoder().fit_transform(Xcb[col].astype(str))
-                        Xcb = Xcb.fillna(Xcb.mean(numeric_only=True)).fillna(0).values
+                        Xcb = Xc[idx]
                         om_b = LinearRegression()
                         Xfb = np.column_stack([Xcb, tb.reshape(-1, 1)])
                         om_b.fit(Xfb, yb)

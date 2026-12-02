@@ -1735,7 +1735,8 @@ def explain():
                 X_baselines[col] = mode_values.iloc[0] if not mode_values.empty else '__MISSING__'
             else:
                 X_baselines[col] = float(pd.to_numeric(X[col], errors='coerce').mean())
-        for i in range(min(5, len(X))):
+        local_row_indices = np.linspace(0, len(X) - 1, min(5, len(X)), dtype=int)
+        for i in local_row_indices:
             row_x = X.iloc[[i]]
             pred = float(model.predict(row_x)[0])
             contribs = []

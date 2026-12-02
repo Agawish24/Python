@@ -2027,7 +2027,7 @@ def _get_template_schema(template):
     return templates.get(template, [])
 
 
-@app.route('/synthetic/templates', methods=['GET'])
+@app.route('/synthetic/templates', methods=['GET', 'POST'])
 def synthetic_templates():
     return jsonify([
         {'id': 'sales', 'name': 'Sales Data', 'description': '12 columns incl. date, region, product, channel, revenue, profit', 'columns': 12},

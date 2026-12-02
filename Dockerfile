@@ -11,4 +11,4 @@ COPY . ./
 
 ENV PORT=8000
 EXPOSE 8000
-CMD ["python","app.py"]
+CMD ["gunicorn","app:app","--bind","0.0.0.0:8000","--workers","1","--worker-class","gthread","--threads","2","--timeout","240","--graceful-timeout","30","--access-logfile","-","--error-logfile","-"]

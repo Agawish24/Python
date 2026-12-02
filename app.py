@@ -1560,29 +1560,50 @@ def explain():
         if target_col not in df.columns:
             return jsonify({'error': f'Target column "{target_col}" not found'}), 400
 
-        df = df.dropna(subset=[target_col])
+        df = df.dropna(subset=[target_col]).copy()
         if not feature_cols:
             feature_cols = [c for c in df.columns if c != target_col]
-        feature_cols = [c for c in feature_cols if c in df.columns]
+        if not isinstance(feature_cols, list):
+            return jsonify({'error': 'feature_cols must be a list'}), 400
+        feature_cols = [c for c in feature_cols if c in df.columns and c != target_col]
         if not feature_cols:
             return jsonify({'error': 'Need at least one feature column beyond target column'}), 400
+        if task_type not in ('auto', 'classification', 'regression'):
+            return jsonify({'error': 'task_type must be auto, classification, or regression'}), 400
 
         X = df[feature_cols].copy()
         y = df[target_col].copy()
         for col in X.select_dtypes(include='object').columns:
             X[col] = LabelEncoder().fit_transform(X[col].astype(str))
-        X = X.fillna(X.mean(numeric_only=True)).fillna(0)
+        X = X.apply(pd.to_numeric, errors='coerce')
+        X = X.replace([np.inf, -np.inf], np.nan)
+        valid_features = X.notna().any(axis=1)
+        X = X.loc[valid_features].copy()
+        df = df.loc[valid_features].copy()
+        y = y.loc[valid_features]
+        X = X.fillna(X.mean()).fillna(0)
+        if len(X) < 10:
+            return jsonify({'error': 'Need at least 10 rows with usable feature values'}), 400
 
         unique_vals = y.nunique()
         if task_type == 'auto':
-            task_type = 'classification' if (unique_vals <= 10 or not pd.to_numeric(y, errors='coerce').notna().all()) else 'regression'
+            y_numeric = pd.to_numeric(y, errors='coerce')
+            task_type = 'classification' if (unique_vals <= 10 or not y_numeric.notna().all()) else 'regression'
 
         if task_type == 'classification':
             le_y = LabelEncoder()
             y_enc = le_y.fit_transform(y.astype(str))
+            if len(np.unique(y_enc)) < 2:
+                return jsonify({'error': 'Classification requires at least two target classes'}), 400
             model = RandomForestClassifier(n_estimators=80, random_state=42)
         else:
-            y_enc = pd.to_numeric(y, errors='coerce').fillna(0).values
+            y_numeric = pd.to_numeric(y, errors='coerce')
+            valid_target = y_numeric.notna() & np.isfinite(y_numeric.to_numpy(dtype=float))
+            X = X.loc[valid_target].copy()
+            df = df.loc[valid_target].copy()
+            y_enc = y_numeric.loc[valid_target].to_numpy(dtype=float)
+            if len(y_enc) < 10:
+                return jsonify({'error': 'Regression explanation requires at least 10 finite numeric target values'}), 400
             model = RandomForestRegressor(n_estimators=80, random_state=42)
 
         model.fit(X, y_enc)

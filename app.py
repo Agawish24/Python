@@ -2406,12 +2406,27 @@ def benchmark():
         from sklearn.pipeline import Pipeline
         from sklearn.compose import ColumnTransformer
         from sklearn.impute import SimpleImputer
-        body = request.get_json() or {}
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({'error': 'Request body must be a JSON object'}), 400
         rows = body.get('rows', [])
+        if not isinstance(rows, list) or not rows or any(not isinstance(row, dict) for row in rows):
+            return jsonify({'error': 'rows must be a non-empty array of objects'}), 400
         target_col = body.get('target_col', '')
+        if not isinstance(target_col, str) or not target_col:
+            return jsonify({'error': 'target_col must be a column name'}), 400
         feature_cols = body.get('feature_cols', [])
+        if not isinstance(feature_cols, list) or any(not isinstance(col, str) for col in feature_cols):
+            return jsonify({'error': 'feature_cols must be an array of column names'}), 400
+        if len(set(feature_cols)) != len(feature_cols):
+            return jsonify({'error': 'feature_cols must not contain duplicates'}), 400
         task_type = body.get('task_type', 'auto')
-        max_workers = int(body.get('max_workers', 1))
+        try:
+            max_workers = int(body.get('max_workers', 1))
+        except (TypeError, ValueError):
+            return jsonify({'error': 'max_workers must be an integer between 1 and 4'}), 400
+        if max_workers < 1 or max_workers > 4:
+            return jsonify({'error': 'max_workers must be between 1 and 4'}), 400
 
         df = pd.DataFrame(rows)
         ok, err = validate_df(df, min_rows=10, context='benchmark')
@@ -2425,7 +2440,9 @@ def benchmark():
         if not feature_cols:
             feature_cols = all_feature_cols
         else:
-            feature_cols = [c for c in feature_cols if c in all_feature_cols and c in df.columns]
+            unknown_features = [col for col in feature_cols if col not in all_feature_cols]
+            if unknown_features:
+                return jsonify({'error': f'Unknown or invalid feature columns: {unknown_features}'}), 400
 
         if not feature_cols:
             return jsonify({'error': 'No valid feature columns provided'}), 400
@@ -2477,6 +2494,8 @@ def benchmark():
         if task_type == 'classification':
             y_enc = LabelEncoder().fit_transform(y.astype(str))
             class_counts = pd.Series(y_enc).value_counts()
+            if len(class_counts) < 2:
+                return jsonify({'error': 'Classification benchmarking requires at least two target classes'}), 400
             min_class_count = int(class_counts.min())
             cv_n = max(2, min(3, len(df) // 50))
             if min_class_count < 2:
@@ -2572,10 +2591,16 @@ def benchmark():
 def causal():
     try:
         from sklearn.linear_model import LogisticRegression, LinearRegression
-        body = request.get_json() or {}
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({'error': 'Request body must be a JSON object'}), 400
         rows = body.get('rows', [])
+        if not isinstance(rows, list) or not rows or any(not isinstance(row, dict) for row in rows):
+            return jsonify({'error': 'rows must be a non-empty array of objects'}), 400
         treatment_col = body.get('treatment_col', '')
         outcome_col = body.get('outcome_col', '')
+        if not isinstance(treatment_col, str) or not isinstance(outcome_col, str) or not treatment_col or not outcome_col or treatment_col == outcome_col:
+            return jsonify({'error': 'treatment_col and outcome_col must be different column names'}), 400
         control_cols = body.get('control_cols')
 
         df = pd.DataFrame(rows)
@@ -2593,8 +2618,13 @@ def causal():
         elif not isinstance(control_cols, list):
             return jsonify({'error': 'control_cols must be an array'}), 400
         # An explicitly empty list means an unadjusted estimate; do not silently
-        # repopulate it with every remaining column.
-        control_cols = [c for c in control_cols if c in df.columns and c != treatment_col and c != outcome_col]
+        # repopulate it with every remaining column. Reject misspelled controls
+        # instead of silently changing the adjustment set.
+        invalid_controls = [col for col in control_cols if not isinstance(col, str) or col not in df.columns or col in (treatment_col, outcome_col)]
+        if invalid_controls:
+            return jsonify({'error': f'Unknown or invalid control columns: {invalid_controls}'}), 400
+        if len(set(control_cols)) != len(control_cols):
+            return jsonify({'error': 'control_cols must not contain duplicates'}), 400
 
         # Validate treatment is binary
         t_vals = pd.to_numeric(df[treatment_col], errors='coerce')
@@ -2836,7 +2866,3 @@ def causal():
         logger.exception('causal error')
         return jsonify({'error': 'Internal server error'}), 500
 
-
-if __name__ == '__main__':
-    port = int(_os.environ.get('PYTHON_PORT', 8000))
-    app.run(host='0.0.0.0', port=port, debug=False)

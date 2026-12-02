@@ -2249,13 +2249,29 @@ def benchmark():
         if not feature_cols:
             return jsonify({'error': 'No valid feature columns provided'}), 400
 
-        df = df.dropna(subset=[target_col])
+        if task_type not in ('auto', 'classification', 'regression'):
+            return jsonify({'error': 'task_type must be auto, classification, or regression'}), 400
+        df = df.dropna(subset=[target_col]).copy()
         X = df[feature_cols].copy()
         y = df[target_col].copy()
+        for col in X.select_dtypes(include=['number']).columns:
+            X[col] = pd.to_numeric(X[col], errors='coerce').replace([np.inf, -np.inf], np.nan)
+        usable_rows = X.notna().any(axis=1)
+        X = X.loc[usable_rows].copy()
+        y = y.loc[usable_rows].copy()
+        df = df.loc[usable_rows].copy()
+        if len(X) < 10:
+            return jsonify({'error': 'Benchmarking requires at least 10 rows with usable feature values'}), 400
 
         # Identify column types for preprocessing
         numeric_cols = [c for c in feature_cols if pd.api.types.is_numeric_dtype(df[c])]
         categorical_cols = [c for c in feature_cols if c not in numeric_cols]
+        numeric_cols = [c for c in numeric_cols if X[c].notna().any()]
+        categorical_cols = [c for c in categorical_cols if X[c].notna().any()]
+        feature_cols = numeric_cols + categorical_cols
+        if not feature_cols:
+            return jsonify({'error': 'No feature columns contain usable values'}), 400
+        X = X[feature_cols]
 
         # Build preprocessing pipeline (fit inside each CV fold — no leakage)
         numeric_transformer = Pipeline(steps=[
@@ -2278,12 +2294,11 @@ def benchmark():
         if task_type == 'classification':
             y_enc = LabelEncoder().fit_transform(y.astype(str))
             class_counts = pd.Series(y_enc).value_counts()
-            min_class_count = class_counts.min()
+            min_class_count = int(class_counts.min())
             cv_n = max(2, min(3, len(df) // 50))
-            if min_class_count < cv_n:
-                cv_n = max(2, min_class_count)
-                if cv_n < 2:
-                    return jsonify({'error': 'Too few samples per class for cross-validation'}), 400
+            if min_class_count < 2:
+                return jsonify({'error': 'Classification benchmarking requires at least two observations in every target class'}), 400
+            cv_n = min(cv_n, min_class_count)
             scoring = 'accuracy'
             base_models = {
                 'Random Forest': RandomForestClassifier(n_estimators=100, random_state=42),

@@ -1434,6 +1434,8 @@ def anomaly_multi_method():
         dbscan_flags = np.zeros(n, dtype=bool)
         dbscan_succeeded = False
         dbscan_skip_reason = None
+        dbscan_eps_used = None
+        dbscan_min_samples_used = None
         # DBSCAN may require quadratic neighborhood memory. Skip it for large
         # datasets while retaining the other anomaly methods.
         DBSCAN_MAX_ROWS = 2000
@@ -1444,7 +1446,15 @@ def anomaly_multi_method():
                 X = df[numeric_cols].apply(pd.to_numeric, errors='coerce').fillna(0)
                 scaler2 = StandardScaler()
                 X_s2 = scaler2.fit_transform(X)
-                db = DBSCAN(eps=0.8, min_samples=max(3, int(n * 0.01)))
+                from sklearn.neighbors import NearestNeighbors
+                dbscan_min_samples_used = min(n, max(3, int(n * 0.01)))
+                neighbors = NearestNeighbors(n_neighbors=dbscan_min_samples_used, n_jobs=1)
+                neighbor_distances, _ = neighbors.fit(X_s2).kneighbors(X_s2)
+                k_distances = neighbor_distances[:, -1]
+                dbscan_eps_used = float(np.quantile(k_distances, 0.90))
+                if not np.isfinite(dbscan_eps_used) or dbscan_eps_used <= 0:
+                    dbscan_eps_used = 1e-6
+                db = DBSCAN(eps=dbscan_eps_used, min_samples=dbscan_min_samples_used, n_jobs=1)
                 db_labels = db.fit_predict(X_s2)
                 dbscan_flags = db_labels == -1
                 dbscan_succeeded = True
@@ -1540,6 +1550,8 @@ def anomaly_multi_method():
                 'medium_confidence': int(((confidence > 0.5) & (confidence < 0.75)).sum()),
                 'methods_agreement': methods_agreement,
                 'column_anomaly_counts': col_anomaly_counts,
+                'dbscan_eps_used': round(dbscan_eps_used, 6) if dbscan_succeeded else None,
+                'dbscan_min_samples_used': dbscan_min_samples_used if dbscan_succeeded else None,
                 'chart_column': chart_col,
             },
             'anomalies': anomaly_records[:200],

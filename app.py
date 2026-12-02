@@ -190,7 +190,8 @@ def regression():
             'sample_size': len(df_clean),
             'train_size': len(X_train),
             'test_size': len(X_test),
-            'predictions': [{'actual': float(a), 'predicted': float(p)} for a, p in zip(y_test.values[:50], y_pred[:50])]
+            'predictions': [{'actual': float(a), 'predicted': float(p)} for a, p in zip(y_test.values[:50], y_pred[:50])],
+            'prediction_indices': y_test.index.tolist()[:50]
         }
 
         if model_type == 'linear' and hasattr(model, 'coef_'):
@@ -280,6 +281,7 @@ def clustering():
             'cluster_sizes': dict(zip([int(l) for l in unique_labels], [int(c) for c in counts])),
             'cluster_centers': df_clean.groupby('cluster')[features].mean().round(4).to_dict(),
             'sample_points': df_clean.head(200).to_dict(orient='records'),
+            'sample_indices': df_clean.head(200).index.tolist(),
             'inertia': float(model.inertia_) if hasattr(model, 'inertia_') else None
         })
     except Exception as e:

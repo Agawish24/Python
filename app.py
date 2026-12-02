@@ -1155,7 +1155,9 @@ def automl():
 @app.route('/anomaly-stream', methods=['POST'])
 def anomaly_stream():
     try:
-        body = request.get_json()
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({'error': 'Request body must be a JSON object'}), 400
         data = body.get('data', [])
         try:
             threshold = float(body.get('threshold', 2.5))
@@ -1183,7 +1185,8 @@ def anomaly_stream():
             # Use previous window only (exclude current observation from baseline)
             start = max(0, i - window)
             window_data = series[start:i]  # Exclude current observation
-            if len(window_data) == 0:
+            min_baseline = min(3, window)
+            if len(window_data) < min_baseline:
                 scores.append(0.0)
                 continue
             mean = float(np.mean(window_data))

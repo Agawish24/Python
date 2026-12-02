@@ -1846,7 +1846,7 @@ def bias_check():
         min_group_size = float('inf')
         for grp in groups:
             mask = (groups_test == grp)
-            grp_y = y_binary[mask]
+            grp_y = y_test[mask]
             grp_pred = y_pred[mask]
             if len(grp_pred) == 0:
                 continue

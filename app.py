@@ -486,26 +486,32 @@ def monte_carlo():
              baseline comparison, and distribution preview curves.
     """
     try:
-        data = request.get_json(silent=True) or {}
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({'error': 'Request body must be a JSON object'}), 400
         variables = data.get('variables', [])
-        if not isinstance(variables, list) or not variables:
-            return jsonify({'error': 'variables must be a non-empty list'}), 400
-        try:
-            iterations = int(data.get('iterations', 10000))
-        except (TypeError, ValueError):
+        if not isinstance(variables, list) or not variables or len(variables) > 100:
+            return jsonify({'error': 'variables must be a non-empty list containing at most 100 variables'}), 400
+        raw_iterations = data.get('iterations', 10000)
+        if isinstance(raw_iterations, bool) or not (isinstance(raw_iterations, int) or (isinstance(raw_iterations, str) and raw_iterations.strip().isdigit())):
             return jsonify({'error': 'iterations must be an integer between 100 and 100000'}), 400
+        iterations = int(raw_iterations)
         if iterations < 100 or iterations > 100000:
             return jsonify({'error': 'iterations must be between 100 and 100000'}), 400
+        if iterations * len(variables) > 5000000:
+            return jsonify({'error': 'Simulation exceeds the 5,000,000 variable-sample limit; reduce iterations or variables'}), 400
         baseline_raw = data.get('baseline_value', None)
         baseline_provided = baseline_raw is not None
         try:
+            if isinstance(baseline_raw, bool):
+                raise ValueError('boolean baseline is invalid')
             baseline_value = float(baseline_raw) if baseline_provided else 0.0
         except (TypeError, ValueError):
             return jsonify({'error': 'baseline_value must be numeric'}), 400
         if not np.isfinite(baseline_value):
             return jsonify({'error': 'baseline_value must be finite'}), 400
 
-        np.random.seed(42)
+        rng = np.random.default_rng(42)
         PERCENTILES = [1, 5, 10, 25, 50, 75, 90, 95, 99]
 
         # ── Validate variable names are unique ────────────────────────────
@@ -528,8 +534,9 @@ def monte_carlo():
                 base = float(var.get('baseValue', 1))
                 unc = float(var.get('uncertainty', 0.1))
                 weight = float(var.get('weight', 1))
-                lo = float(var.get('min', base * (1 - unc)))
-                hi = float(var.get('max', base * (1 + unc)))
+                default_lo, default_hi = sorted([base * (1 - unc), base * (1 + unc)])
+                lo = float(var.get('min', default_lo))
+                hi = float(var.get('max', default_hi))
                 sigma_ln = float(var.get('sigma', 0.3))
             except (TypeError, ValueError):
                 return jsonify({'error': f'Variable {name} contains a non-numeric parameter'}), 400
@@ -543,19 +550,21 @@ def monte_carlo():
 
             if dist == 'normal':
                 sigma = abs(base) * unc if unc <= 1 else unc
-                samples = np.random.normal(base, max(sigma, 1e-9), iterations)
+                samples = rng.normal(base, max(sigma, 1e-9), iterations)
             elif dist == 'uniform':
-                samples = np.random.uniform(lo, hi, iterations)
+                samples = rng.uniform(lo, hi, iterations)
             elif dist == 'triangular':
-                samples = np.random.triangular(lo, base, hi, iterations)
+                samples = rng.triangular(lo, base, hi, iterations)
             elif dist == 'lognormal':
                 mu_ln = np.log(max(abs(base), 1e-9))
-                samples = np.random.lognormal(mu_ln, sigma_ln, iterations)
+                samples = rng.lognormal(mu_ln, sigma_ln, iterations)
                 if base < 0:
                     samples = -samples  # preserve sign for negative base
             else:
                 samples = np.full(iterations, base)
 
+            if not np.isfinite(samples).all():
+                return jsonify({'error': f'Variable {name} produced non-finite samples; reduce its parameters'}), 400
             var_samples[name] = samples
 
         # ── Composite result = weighted sum across variables ──────────────
@@ -567,6 +576,8 @@ def monte_carlo():
                 composite += var_samples[name] * weight
 
         composite_arr = composite
+        if not np.isfinite(composite_arr).all():
+            return jsonify({'error': 'Composite simulation produced non-finite values; reduce variable magnitudes or weights'}), 400
 
         # ── Histogram (50 bins) ───────────────────────────────────────────
         hist_counts, hist_edges = np.histogram(composite_arr, bins=50)

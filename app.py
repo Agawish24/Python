@@ -1301,24 +1301,41 @@ def anomaly_multi_method():
         rows = body.get('rows', [])
         columns = body.get('columns', [])  # specific columns to analyze, or all numeric
         target_col = body.get('target_col')  # primary column for time-series chart
-        zscore_threshold = float(body.get('zscore_threshold', 3.0))
-        contamination = float(body.get('contamination', 0.05))  # expected anomaly fraction
+        try:
+            zscore_threshold = float(body.get('zscore_threshold', 3.0))
+            contamination = float(body.get('contamination', 0.05))
+        except (TypeError, ValueError):
+            return jsonify({'error': 'zscore_threshold and contamination must be numeric'}), 400
 
-        if not rows:
-            return jsonify({'error': 'rows array required'}), 400
+        if not np.isfinite(zscore_threshold) or zscore_threshold <= 0:
+            return jsonify({'error': 'zscore_threshold must be finite and greater than 0'}), 400
+        if not np.isfinite(contamination) or not (0 < contamination <= 0.5):
+            return jsonify({'error': 'contamination must be greater than 0 and at most 0.5'}), 400
+        if not isinstance(rows, list) or len(rows) < 2:
+            return jsonify({'error': 'rows must contain at least 2 observations'}), 400
 
         df = df_from_rows(rows)
 
         if columns:
-            numeric_cols = [c for c in columns if c in df.columns and pd.api.types.is_numeric_dtype(df[c])]
+            if not isinstance(columns, list) or any(not isinstance(c, str) or c not in df.columns for c in columns):
+                return jsonify({'error': 'columns must be a list of existing column names'}), 400
+            numeric_cols = [c for c in columns if pd.api.types.is_numeric_dtype(df[c])]
         else:
             numeric_cols = list(df.select_dtypes(include=[np.number]).columns)
 
         if not numeric_cols:
             return jsonify({'error': 'No numeric columns found for anomaly detection'}), 400
 
-        # Cap for performance
+        # Cap for performance, then replace non-finite values with per-column medians.
         df = df.head(5000).copy()
+        for col in numeric_cols:
+            values = pd.to_numeric(df[col], errors='coerce').replace([np.inf, -np.inf], np.nan)
+            if values.notna().sum() == 0:
+                numeric_cols.remove(col)
+                continue
+            df[col] = values.fillna(values.median())
+        if not numeric_cols:
+            return jsonify({'error': 'Selected columns contain no finite numeric observations'}), 400
         n = len(df)
 
         # ── Method 1: Z-score ─────────────────────────────────────────────────

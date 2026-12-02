@@ -950,6 +950,8 @@ def automl():
         if not isinstance(data, list) or not data or any(not isinstance(row, dict) for row in data):
             return jsonify({'error': 'data must be a non-empty array of objects'}), 400
         target_col = body.get('target_col')
+        if not isinstance(target_col, str) or not target_col:
+            return jsonify({'error': 'target_col must be a column name'}), 400
         feature_cols = body.get('feature_cols', [])
         if not isinstance(feature_cols, list) or any(not isinstance(col, str) for col in feature_cols):
             return jsonify({'error': 'feature_cols must be an array of column names'}), 400
@@ -974,7 +976,9 @@ def automl():
         if not feature_cols:
             feature_cols = all_feature_cols
         else:
-            feature_cols = [c for c in feature_cols if c in all_feature_cols and c in df.columns]
+            unknown_features = [col for col in feature_cols if col not in all_feature_cols]
+            if unknown_features:
+                return jsonify({'error': f'Unknown or invalid feature columns: {unknown_features}'}), 400
 
         if not feature_cols:
             return jsonify({'error': 'No valid feature columns provided'}), 400

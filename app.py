@@ -181,19 +181,44 @@ def clustering():
         if not ok:
             return jsonify({'error': err}), 400
         features = body.get('features', [])
-        n_clusters = int(body.get('n_clusters', 3))
         algorithm = body.get('algorithm', 'kmeans')
-
+        if algorithm not in ('kmeans', 'dbscan'):
+            return jsonify({'error': 'algorithm must be either "kmeans" or "dbscan"'}), 400
         if not features:
             features = list(df.select_dtypes(include=[np.number]).columns)
+        if not isinstance(features, list) or not features or any(not isinstance(c, str) for c in features):
+            return jsonify({'error': 'features must be a non-empty list of column names'}), 400
+        if len(set(features)) != len(features):
+            return jsonify({'error': 'features must not contain duplicate columns'}), 400
+        missing_features = [c for c in features if c not in df.columns]
+        if missing_features:
+            return jsonify({'error': f'Unknown feature columns: {missing_features}'}), 400
+        non_numeric_features = [c for c in features if not pd.api.types.is_numeric_dtype(df[c])]
+        if non_numeric_features:
+            return jsonify({'error': f'Clustering requires numeric feature columns: {non_numeric_features}'}), 400
 
-        df_clean = df[features].dropna()
+        df_clean = df[features].replace([np.inf, -np.inf], np.nan).dropna()
+        if len(df_clean) < 2:
+            return jsonify({'error': 'Clustering requires at least 2 complete finite rows'}), 400
         scaler = StandardScaler()
         X = scaler.fit_transform(df_clean)
 
         if algorithm == 'dbscan':
-            model = DBSCAN(eps=body.get('eps', 0.5), min_samples=body.get('min_samples', 5))
+            try:
+                eps = float(body.get('eps', 0.5))
+                min_samples = int(body.get('min_samples', 5))
+            except (TypeError, ValueError):
+                return jsonify({'error': 'DBSCAN eps must be numeric and min_samples must be an integer'}), 400
+            if not np.isfinite(eps) or eps <= 0 or min_samples < 1:
+                return jsonify({'error': 'DBSCAN eps must be finite and greater than 0; min_samples must be at least 1'}), 400
+            model = DBSCAN(eps=eps, min_samples=min_samples)
         else:
+            try:
+                n_clusters = int(body.get('n_clusters', 3))
+            except (TypeError, ValueError):
+                return jsonify({'error': 'n_clusters must be an integer'}), 400
+            if n_clusters < 2 or n_clusters > len(df_clean):
+                return jsonify({'error': f'n_clusters must be between 2 and the {len(df_clean)} usable rows'}), 400
             model = KMeans(n_clusters=n_clusters, random_state=42, n_init=10)
 
         labels = model.fit_predict(X)

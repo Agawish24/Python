@@ -1447,7 +1447,7 @@ def anomaly_multi_method():
         methods_matrix = np.stack(method_flags, axis=1)
         n_methods = len(method_flags)
         confidence = methods_matrix.mean(axis=1)  # 0.0 – 1.0 (fraction of successful methods agreeing)
-        is_anomaly = confidence >= 0.5  # majority vote
+        is_anomaly = confidence > 0.5  # strict majority; ties are not anomalies
 
         # ── Build anomaly records ─────────────────────────────────────────────
         anomaly_records = []
@@ -1518,7 +1518,7 @@ def anomaly_multi_method():
                 'anomalies_found': int(is_anomaly.sum()),
                 'anomaly_rate': round(float(is_anomaly.mean() * 100), 2),
                 'high_confidence': int((confidence >= 0.75).sum()),
-                'medium_confidence': int(((confidence >= 0.5) & (confidence < 0.75)).sum()),
+                'medium_confidence': int(((confidence > 0.5) & (confidence < 0.75)).sum()),
                 'methods_agreement': methods_agreement,
                 'column_anomaly_counts': col_anomaly_counts,
                 'chart_column': chart_col,

@@ -2041,16 +2041,79 @@ def synthetic_generate():
     try:
         body = request.get_json() or {}
         schema = body.get('schema', [])
-        n_rows = min(int(body.get('n_rows', 100)), 50000)
+        try:
+            n_rows = int(body.get('n_rows', 100))
+            seed = int(body.get('seed', 42))
+        except (TypeError, ValueError, OverflowError):
+            return jsonify({'error': 'n_rows and seed must be integers'}), 400
         template = body.get('template')
-        seed = int(body.get('seed', 42))
-        np.random.seed(seed)
-
+        if not 1 <= n_rows <= 50000:
+            return jsonify({'error': 'n_rows must be between 1 and 50000'}), 400
+        if not 0 <= seed <= 2**32 - 1:
+            return jsonify({'error': 'seed must be between 0 and 4294967295'}), 400
         if template:
+            if template not in ('sales', 'hr', 'iot', 'ecommerce', 'finance'):
+                return jsonify({'error': 'Unknown synthetic data template'}), 400
             schema = _get_template_schema(template)
-        if not schema:
-            return jsonify({'error': 'Provide schema array or a template name'}), 400
+        if not isinstance(schema, list) or not schema or len(schema) > 100:
+            return jsonify({'error': 'Provide a schema array containing between 1 and 100 columns, or a valid template'}), 400
 
+        allowed_types = {'numeric', 'integer', 'float', 'categorical', 'date', 'boolean', 'id'}
+        allowed_distributions = {'uniform', 'normal', 'poisson', 'exponential'}
+        names = []
+        for spec in schema:
+            if not isinstance(spec, dict):
+                return jsonify({'error': 'Each schema column must be an object'}), 400
+            name = spec.get('name')
+            dtype = spec.get('type', 'numeric')
+            params = spec.get('params', {})
+            if not isinstance(name, str) or not name.strip() or len(name) > 128:
+                return jsonify({'error': 'Each schema column needs a non-empty name of at most 128 characters'}), 400
+            if name in names:
+                return jsonify({'error': f'Duplicate schema column name: {name}'}), 400
+            names.append(name)
+            if dtype not in allowed_types or not isinstance(params, dict):
+                return jsonify({'error': f'Invalid type or params for column {name}'}), 400
+            if dtype in ('numeric', 'integer', 'float'):
+                dist = spec.get('distribution') or params.get('distribution', 'uniform')
+                if dist not in allowed_distributions:
+                    return jsonify({'error': f'Unsupported distribution for column {name}'}), 400
+                keys = {'uniform': ('min', 'max'), 'normal': ('mean', 'std'), 'poisson': ('lambda',), 'exponential': ('scale',)}[dist]
+                try:
+                    values = [float(params.get(k, {'min': 0, 'max': 100, 'mean': 0, 'std': 1, 'lambda': 5, 'scale': 1}[k])) for k in keys]
+                except (TypeError, ValueError, OverflowError):
+                    return jsonify({'error': f'Invalid numeric distribution parameters for {name}'}), 400
+                if not all(np.isfinite(v) for v in values):
+                    return jsonify({'error': f'Distribution parameters for {name} must be finite'}), 400
+                if (dist == 'uniform' and values[0] >= values[1]) or (dist in ('normal', 'exponential') and values[-1] < 0) or (dist == 'poisson' and values[0] < 0):
+                    return jsonify({'error': f'Invalid distribution parameter range for {name}'}), 400
+                try:
+                    missing_rate = float(params.get('missing_rate', 0))
+                except (TypeError, ValueError, OverflowError):
+                    return jsonify({'error': f'missing_rate for {name} must be between 0 and 1'}), 400
+                if not np.isfinite(missing_rate) or not 0 <= missing_rate <= 1:
+                    return jsonify({'error': f'missing_rate for {name} must be between 0 and 1'}), 400
+            elif dtype == 'categorical':
+                cats = params.get('categories', ['A', 'B', 'C'])
+                weights = params.get('weights')
+                if not isinstance(cats, list) or not cats or len(cats) > 1000:
+                    return jsonify({'error': f'categories for {name} must be a non-empty list of at most 1000 values'}), 400
+                if weights is not None:
+                    try:
+                        weights = np.asarray(weights, dtype=float)
+                    except (TypeError, ValueError):
+                        return jsonify({'error': f'weights for {name} must be finite non-negative values matching categories'}), 400
+                    if weights.ndim != 1 or len(weights) != len(cats) or not np.isfinite(weights).all() or (weights < 0).any() or weights.sum() <= 0:
+                        return jsonify({'error': f'weights for {name} must be finite non-negative values matching categories and have a positive sum'}), 400
+            elif dtype == 'boolean':
+                try:
+                    rate = float(params.get('true_rate', 0.5))
+                except (TypeError, ValueError, OverflowError):
+                    return jsonify({'error': f'true_rate for {name} must be between 0 and 1'}), 400
+                if not np.isfinite(rate) or not 0 <= rate <= 1:
+                    return jsonify({'error': f'true_rate for {name} must be between 0 and 1'}), 400
+
+        rng = np.random.default_rng(seed)
         col_data = {}
         for spec in schema:
             name = spec.get('name', 'col')
@@ -2060,13 +2123,13 @@ def synthetic_generate():
 
             if dtype in ('numeric', 'integer', 'float'):
                 if dist == 'normal':
-                    data = np.random.normal(p.get('mean', 0), p.get('std', 1), n_rows)
+                    data = rng.normal(p.get('mean', 0), p.get('std', 1), n_rows)
                 elif dist == 'poisson':
-                    data = np.random.poisson(p.get('lambda', 5), n_rows).astype(float)
+                    data = rng.poisson(p.get('lambda', 5), n_rows).astype(float)
                 elif dist == 'exponential':
-                    data = np.random.exponential(p.get('scale', 1), n_rows)
+                    data = rng.exponential(p.get('scale', 1), n_rows)
                 else:
-                    data = np.random.uniform(p.get('min', 0), p.get('max', 100), n_rows)
+                    data = rng.uniform(p.get('min', 0), p.get('max', 100), n_rows)
                 if dtype == 'integer':
                     data = np.round(data).astype(int).tolist()
                 else:
@@ -2074,7 +2137,7 @@ def synthetic_generate():
                 miss = p.get('missing_rate', 0)
                 if miss > 0:
                     for i in range(n_rows):
-                        if np.random.random() < miss:
+                        if rng.random() < miss:
                             data[i] = None
                 col_data[name] = data
 
@@ -2083,17 +2146,17 @@ def synthetic_generate():
                 wts = p.get('weights')
                 if wts:
                     wts = np.array(wts, dtype=float); wts /= wts.sum()
-                col_data[name] = np.random.choice(cats, n_rows, p=wts).tolist()
+                col_data[name] = rng.choice(cats, n_rows, p=wts).tolist()
 
             elif dtype == 'date':
                 s = pd.Timestamp(p.get('start', '2024-01-01'))
                 e = pd.Timestamp(p.get('end', '2024-12-31'))
                 days = max(int((e - s).days), 1)
-                offs = np.sort(np.random.randint(0, days, n_rows))
+                offs = np.sort(rng.integers(0, days, n_rows))
                 col_data[name] = [(s + pd.Timedelta(days=int(d))).strftime('%Y-%m-%d') for d in offs]
 
             elif dtype == 'boolean':
-                col_data[name] = (np.random.random(n_rows) < p.get('true_rate', 0.5)).tolist()
+                col_data[name] = (rng.random(n_rows) < p.get('true_rate', 0.5)).tolist()
 
             elif dtype == 'id':
                 prefix = p.get('prefix', 'ID')

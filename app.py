@@ -1996,6 +1996,8 @@ def bias_check():
         protected_col = body.get('protected_col', '')
         if not isinstance(target_col, str) or not target_col or not isinstance(protected_col, str) or not protected_col:
             return jsonify({'error': 'target_col and protected_col must be column names'}), 400
+        if target_col == protected_col:
+            return jsonify({'error': 'target_col and protected_col must be different columns'}), 400
         feature_cols = body.get('feature_cols', [])
         if not isinstance(feature_cols, list) or any(not isinstance(col, str) for col in feature_cols):
             return jsonify({'error': 'feature_cols must be an array of column names'}), 400

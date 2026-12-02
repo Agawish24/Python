@@ -111,14 +111,27 @@ def health():
 @app.route('/analytics/regression', methods=['POST'])
 def regression():
     try:
-        body = request.get_json()
-        df = df_from_rows(body.get('data', []))
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({'error': 'Request body must be a JSON object'}), 400
+        rows = body.get('data', [])
+        if not isinstance(rows, list) or not rows or any(not isinstance(row, dict) for row in rows):
+            return jsonify({'error': 'data must be a non-empty array of objects'}), 400
+        df = df_from_rows(rows)
         ok, err = validate_df(df, min_rows=10, required_numeric=1, context='regression')
         if not ok:
             return jsonify({'error': err}), 400
         target = body.get('target')
+        if target is not None and not isinstance(target, str):
+            return jsonify({'error': 'target must be a column name'}), 400
         features = body.get('features', [])
+        if not isinstance(features, list) or any(not isinstance(col, str) for col in features):
+            return jsonify({'error': 'features must be an array of column names'}), 400
+        if len(set(features)) != len(features):
+            return jsonify({'error': 'features must not contain duplicates'}), 400
         model_type = body.get('model', 'linear')
+        if model_type not in ('linear', 'random_forest'):
+            return jsonify({'error': 'model must be linear or random_forest'}), 400
 
         # Auto-select first numeric column when target not provided
         if not target:
@@ -130,10 +143,9 @@ def regression():
         if not features:
             features = [c for c in df.select_dtypes(include=[np.number]).columns if c != target]
         else:
-            # Filter user-supplied features: exclude target, keep only existing columns
-            features = [c for c in features if c in df.columns and c != target]
-            if not features:
-                return jsonify({'error': 'No valid feature columns after excluding target'}), 400
+            invalid_features = [col for col in features if col not in df.columns or col == target]
+            if invalid_features:
+                return jsonify({'error': f'Unknown or invalid feature columns: {invalid_features}'}), 400
 
         non_numeric_features = [c for c in features if not pd.api.types.is_numeric_dtype(df[c])]
         if non_numeric_features:
@@ -194,8 +206,13 @@ def regression():
 @app.route('/analytics/clustering', methods=['POST'])
 def clustering():
     try:
-        body = request.get_json()
-        df = df_from_rows(body.get('data', []))
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({'error': 'Request body must be a JSON object'}), 400
+        rows = body.get('data', [])
+        if not isinstance(rows, list) or not rows or any(not isinstance(row, dict) for row in rows):
+            return jsonify({'error': 'data must be a non-empty array of objects'}), 400
+        df = df_from_rows(rows)
         ok, err = validate_df(df, min_rows=5, required_numeric=1, context='clustering')
         if not ok:
             return jsonify({'error': err}), 400
@@ -219,13 +236,19 @@ def clustering():
         df_clean = df[features].replace([np.inf, -np.inf], np.nan).dropna()
         if len(df_clean) < 2:
             return jsonify({'error': 'Clustering requires at least 2 complete finite rows'}), 400
+        if algorithm == 'dbscan' and len(df_clean) > 5000:
+            return jsonify({'error': 'DBSCAN is limited to 5000 complete rows to protect service memory; sample the dataset or use KMeans'}), 400
         scaler = StandardScaler()
         X = scaler.fit_transform(df_clean)
 
         if algorithm == 'dbscan':
             try:
-                eps = float(body.get('eps', 0.5))
-                min_samples = int(body.get('min_samples', 5))
+                raw_eps = body.get('eps', 0.5)
+                raw_min_samples = body.get('min_samples', 5)
+                if isinstance(raw_eps, bool) or isinstance(raw_min_samples, bool) or not (isinstance(raw_min_samples, int) or (isinstance(raw_min_samples, str) and raw_min_samples.strip().isdigit())):
+                    return jsonify({'error': 'DBSCAN eps must be numeric and min_samples must be an integer'}), 400
+                eps = float(raw_eps)
+                min_samples = int(raw_min_samples)
             except (TypeError, ValueError):
                 return jsonify({'error': 'DBSCAN eps must be numeric and min_samples must be an integer'}), 400
             if not np.isfinite(eps) or eps <= 0 or min_samples < 1:
@@ -233,7 +256,10 @@ def clustering():
             model = DBSCAN(eps=eps, min_samples=min_samples)
         else:
             try:
-                n_clusters = int(body.get('n_clusters', 3))
+                raw_clusters = body.get('n_clusters', 3)
+                if isinstance(raw_clusters, bool) or not (isinstance(raw_clusters, int) or (isinstance(raw_clusters, str) and raw_clusters.strip().isdigit())):
+                    raise ValueError('n_clusters must be an integer')
+                n_clusters = int(raw_clusters)
             except (TypeError, ValueError):
                 return jsonify({'error': 'n_clusters must be an integer'}), 400
             if n_clusters < 2 or n_clusters > len(df_clean):
@@ -262,15 +288,28 @@ def clustering():
 @app.route('/analytics/classification', methods=['POST'])
 def classification():
     try:
-        body = request.get_json() or {}
-        df = df_from_rows(body.get('data', []))
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({'error': 'Request body must be a JSON object'}), 400
+        rows = body.get('data', [])
+        if not isinstance(rows, list) or not rows or any(not isinstance(row, dict) for row in rows):
+            return jsonify({'error': 'data must be a non-empty array of objects'}), 400
+        df = df_from_rows(rows)
         ok, err = validate_df(df, min_rows=10, context='classification')
         if not ok:
             return jsonify({'error': err}), 400
 
         target = body.get('target')
+        if not isinstance(target, str) or not target:
+            return jsonify({'error': 'target must be a column name'}), 400
         features = body.get('features', [])
+        if not isinstance(features, list) or any(not isinstance(col, str) for col in features):
+            return jsonify({'error': 'features must be an array of column names'}), 400
+        if len(set(features)) != len(features):
+            return jsonify({'error': 'features must not contain duplicates'}), 400
         model_type = body.get('model', 'random_forest')
+        if model_type not in ('logistic', 'random_forest'):
+            return jsonify({'error': 'model must be logistic or random_forest'}), 400
 
         if not target or target not in df.columns:
             return jsonify({'error': f'Target column "{target}" not found'}), 400
@@ -278,7 +317,9 @@ def classification():
         if not features:
             features = [c for c in df.columns if c != target]
         else:
-            features = [c for c in features if c in df.columns and c != target]
+            invalid_features = [col for col in features if col not in df.columns or col == target]
+            if invalid_features:
+                return jsonify({'error': f'Unknown or invalid feature columns: {invalid_features}'}), 400
         if not features:
             return jsonify({'error': 'No valid feature columns after excluding target'}), 400
 
@@ -296,9 +337,15 @@ def classification():
         if int(class_counts.min()) < 2:
             return jsonify({'error': 'Each target class needs at least two rows for a stratified split'}), 400
 
-        X = df_clean[features]
+        X = df_clean[features].copy()
+        features = [col for col in features if X[col].notna().any()]
+        if not features:
+            return jsonify({'error': 'Selected feature columns contain no usable observations'}), 400
+        X = X[features].copy()
         numeric_cols = [c for c in features if pd.api.types.is_numeric_dtype(X[c])]
         categorical_cols = [c for c in features if c not in numeric_cols]
+        for col in categorical_cols:
+            X[col] = X[col].map(lambda value: str(value) if pd.notna(value) else np.nan)
         transformers = []
         if numeric_cols:
             numeric_pipeline = Pipeline(steps=[

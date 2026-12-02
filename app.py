@@ -975,10 +975,15 @@ def automl():
                 cv_folds = max(2, min_class_count)
             scoring = 'accuracy'
         else:
-            y_enc = pd.to_numeric(y, errors='coerce')
-            if y_enc.isna().all():
-                return jsonify({'error': 'Target column has no numeric values'}), 400
-            y_enc = y_enc.fillna(float(y_enc.mode()[0]) if not y_enc.mode().empty else 0).values
+            y_numeric = pd.to_numeric(y, errors='coerce').replace([np.inf, -np.inf], np.nan)
+            valid_target = y_numeric.notna()
+            if not valid_target.all():
+                df_clean = df_clean.loc[valid_target].copy()
+                X = X.loc[valid_target].copy()
+                y_numeric = y_numeric.loc[valid_target]
+            if len(y_numeric) < 20:
+                return jsonify({'error': 'Regression AutoML requires at least 20 finite numeric target observations'}), 400
+            y_enc = y_numeric.to_numpy(dtype=float)
             cv_folds = max(2, min(5, len(df_clean) // 10))
             scoring = 'r2'
 

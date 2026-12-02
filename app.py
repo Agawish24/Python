@@ -2013,6 +2013,8 @@ def bias_check():
         X = X[feature_cols].copy()
         categorical_cols = list(X.select_dtypes(include=['object', 'category', 'bool']).columns)
         numeric_cols = [col for col in feature_cols if col not in categorical_cols]
+        for col in categorical_cols:
+            X[col] = X[col].map(lambda value: str(value) if pd.notna(value) else np.nan)
         numeric_pipeline = Pipeline(steps=[('imputer', SimpleImputer(strategy='median'))])
         categorical_pipeline = Pipeline(steps=[
             ('imputer', SimpleImputer(strategy='most_frequent')),
@@ -2181,6 +2183,8 @@ def bias_check():
                 'overall_positive_rate': round(max(0.0, min(1.0, float(y_pred.mean()))), 4),
                 'positive_class': pos_class_str,
                 'fairness_score': fairness_score,
+                'fairness_score_valid': bool(not insufficient_data and not all_zero_rates and eo_diff is not None),
+                'equalized_odds_defined': eo_diff is not None,
                 'verdict': verdict,
                 'insufficient_data': insufficient_data,
                 'protected_was_binned': protected_was_binned,

@@ -1514,12 +1514,20 @@ def anomaly_multi_method():
 @app.route('/check-syntax', methods=['POST'])
 def check_syntax():
     try:
-        from checker import run_checks
-        body = request.get_json() or {}
+        from checker import run_checks, MAX_PAYLOAD_BYTES
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict):
+            return jsonify({'error': 'Request body must be a JSON object'}), 400
         language = body.get('language', 'sql')
         code = body.get('code', '')
-        if not code:
-            return jsonify({'errors': [], 'count': 0})
+        if not isinstance(language, str) or language.strip().lower() not in ('sql', 'python', 'py', 'r'):
+            return jsonify({'error': 'language must be one of: sql, python, r'}), 400
+        if not isinstance(code, str):
+            return jsonify({'error': 'code must be a string'}), 400
+        if len(code.encode('utf-8')) > MAX_PAYLOAD_BYTES:
+            return jsonify({'error': 'Code exceeds 100 KB limit'}), 413
+        if not code.strip():
+            return jsonify({'errors': [], 'count': 0, 'language': language.strip().lower()})
         errors = run_checks(language, code)
         return jsonify({'errors': errors, 'count': len(errors), 'language': language})
     except Exception as e:

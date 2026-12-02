@@ -1822,9 +1822,18 @@ def bias_check():
         if len(df) < 40:
             return jsonify({'error': 'Need at least 40 rows for reliable bias check with train/test split'}), 400
 
-        X_train, X_test, y_train, y_test, groups_train, groups_test = train_test_split(
-            X, y_binary, df[protected_col].values, test_size=0.3, random_state=42, stratify=y_binary
-        )
+        class_counts = pd.Series(y_binary).value_counts()
+        test_count = int(np.ceil(len(df) * 0.3))
+        train_count = len(df) - test_count
+        if len(class_counts) != 2 or class_counts.min() < 2 or test_count < 2 or train_count < 2:
+            return jsonify({'error': 'Bias check requires at least two observations in each target class and enough rows for both stratified partitions'}), 400
+
+        try:
+            X_train, X_test, y_train, y_test, groups_train, groups_test = train_test_split(
+                X, y_binary, df[protected_col].values, test_size=0.3, random_state=42, stratify=y_binary
+            )
+        except ValueError:
+            return jsonify({'error': 'Unable to create a stratified train/test split. Add more observations to each target class.'}), 400
 
         model = RandomForestClassifier(n_estimators=80, random_state=42)
         model.fit(X_train, y_train)

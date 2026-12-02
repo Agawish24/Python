@@ -2423,7 +2423,7 @@ def causal():
         rows = body.get('rows', [])
         treatment_col = body.get('treatment_col', '')
         outcome_col = body.get('outcome_col', '')
-        control_cols = body.get('control_cols', [])
+        control_cols = body.get('control_cols')
 
         df = pd.DataFrame(rows)
         ok, err = validate_df(df, min_rows=20, context='causal')
@@ -2435,9 +2435,12 @@ def causal():
             return jsonify({'error': f'Outcome column "{outcome_col}" not found'}), 400
 
         df = df.dropna(subset=[treatment_col, outcome_col]).copy()
-        if not control_cols:
+        if control_cols is None:
             control_cols = [c for c in df.columns if c not in [treatment_col, outcome_col]]
-        # Filter out treatment and outcome from user-supplied controls (prevent leakage)
+        elif not isinstance(control_cols, list):
+            return jsonify({'error': 'control_cols must be an array'}), 400
+        # An explicitly empty list means an unadjusted estimate; do not silently
+        # repopulate it with every remaining column.
         control_cols = [c for c in control_cols if c in df.columns and c != treatment_col and c != outcome_col]
 
         # Validate treatment is binary

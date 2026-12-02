@@ -2258,7 +2258,10 @@ def causal():
         if not reg_failed:
             interp += f'Regression-adjusted: {reg_ate:+.4f}. '
 
-        interp += f'95% CI (bootstrap): [{ci_low:+.4f}, {ci_high:+.4f}]. '
+        if ci_low is not None and ci_high is not None:
+            interp += f'95% CI (bootstrap): [{ci_low:+.4f}, {ci_high:+.4f}]. '
+        else:
+            interp += '95% CI (bootstrap): unavailable (insufficient valid replicates). '
         interp += f'Effect is {direction}. '
         interp += '⚠️ This is observational data — association does not imply causation. Results depend on unconfoundedness assumption.'
 

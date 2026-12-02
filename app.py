@@ -2872,11 +2872,14 @@ def causal():
                 logger.exception(f'causal regression error: {e}')
                 reg_failed = True
 
+        ipw_performed = bool(control_cols) and not ipw_failed
+        regression_performed = bool(control_cols) and not reg_failed
+
         # Bootstrap CI matching the reported estimator (prefer IPW, then regression, then naive)
         rng = np.random.RandomState(42)
         boot = []
-        use_ipw = not ipw_failed and control_cols
-        use_reg = not reg_failed and control_cols
+        use_ipw = ipw_performed
+        use_reg = regression_performed
         n_ipw_success = 0
         n_reg_success = 0
         n_naive_success = 0
@@ -2980,13 +2983,19 @@ def causal():
         interp = (f'Estimated causal effect of "{treatment_col}" on "{outcome_col}": {naive_ate:+.4f} '
                   f'(naive ATE, observational). ')
 
-        if not ipw_failed:
+        if ipw_performed:
             interp += f'IPW-adjusted: {ipw_ate:+.4f}. '
-        else:
+        elif control_cols:
             interp += 'IPW adjustment failed. '
+        else:
+            interp += 'No control variables supplied; IPW adjustment was not performed. '
 
-        if not reg_failed:
+        if regression_performed:
             interp += f'Regression-adjusted: {reg_ate:+.4f}. '
+        elif control_cols:
+            interp += 'Regression adjustment failed. '
+        else:
+            interp += 'No control variables supplied; regression adjustment was not performed. '
 
         if ci_low is not None and ci_high is not None:
             interp += f'95% CI (bootstrap): [{ci_low:+.4f}, {ci_high:+.4f}]. '
@@ -3000,8 +3009,10 @@ def causal():
             'n_treated': n_treated, 'n_control': n_control,
             'ate_estimates': {
                 'naive_ate': naive_ate,
-                'ipw_ate': ipw_ate if not ipw_failed else None,
-                'regression_ate': reg_ate if not reg_failed else None,
+                'ipw_ate': ipw_ate if ipw_performed else None,
+                'regression_ate': reg_ate if regression_performed else None,
+                'ipw_performed': ipw_performed,
+                'regression_performed': regression_performed,
                 'ipw_failed': ipw_failed,
                 'reg_failed': reg_failed,
             },

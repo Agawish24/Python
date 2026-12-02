@@ -1384,10 +1384,20 @@ def anomaly_multi_method():
     chart-ready series for each numeric column, and column-level summaries.
     """
     try:
-        body = request.get_json()
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({'error': 'Request body must be a JSON object'}), 400
         rows = body.get('rows', [])
         columns = body.get('columns', [])  # specific columns to analyze, or all numeric
         target_col = body.get('target_col')  # primary column for time-series chart
+        if not isinstance(rows, list) or len(rows) < 2 or any(not isinstance(row, dict) for row in rows):
+            return jsonify({'error': 'rows must contain at least 2 objects'}), 400
+        if not isinstance(columns, list) or any(not isinstance(col, str) for col in columns):
+            return jsonify({'error': 'columns must be an array of column names'}), 400
+        if len(set(columns)) != len(columns):
+            return jsonify({'error': 'columns must not contain duplicates'}), 400
+        if target_col is not None and not isinstance(target_col, str):
+            return jsonify({'error': 'target_col must be a column name'}), 400
         try:
             zscore_threshold = float(body.get('zscore_threshold', 3.0))
             contamination = float(body.get('contamination', 0.05))
@@ -1398,9 +1408,6 @@ def anomaly_multi_method():
             return jsonify({'error': 'zscore_threshold must be finite and greater than 0'}), 400
         if not np.isfinite(contamination) or not (0 < contamination <= 0.5):
             return jsonify({'error': 'contamination must be greater than 0 and at most 0.5'}), 400
-        if not isinstance(rows, list) or len(rows) < 2:
-            return jsonify({'error': 'rows must contain at least 2 observations'}), 400
-
         df = df_from_rows(rows)
 
         if columns:
@@ -1412,6 +1419,8 @@ def anomaly_multi_method():
 
         if not numeric_cols:
             return jsonify({'error': 'No numeric columns found for anomaly detection'}), 400
+        if target_col is not None and target_col not in numeric_cols:
+            return jsonify({'error': 'target_col must identify one of the selected numeric columns'}), 400
 
         # Cap for performance, then replace non-finite values with per-column medians.
         df = df.head(5000).copy()

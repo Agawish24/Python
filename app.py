@@ -706,11 +706,19 @@ def prophet_forecast():
 @app.route('/prescriptive', methods=['POST'])
 def prescriptive():
     try:
-        data = request.json
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({'error': 'Request body must be a JSON object'}), 400
         rows = data.get('rows', [])
+        if not isinstance(rows, list) or not rows or any(not isinstance(row, dict) for row in rows):
+            return jsonify({'error': 'rows must be a non-empty array of objects'}), 400
         target_col = data.get('target_col')
         optimize_for = data.get('optimize_for', 'maximize')
         feature_cols = data.get('feature_cols', [])
+        if not isinstance(feature_cols, list) or any(not isinstance(col, str) for col in feature_cols):
+            return jsonify({'error': 'feature_cols must be an array of column names'}), 400
+        if len(set(feature_cols)) != len(feature_cols):
+            return jsonify({'error': 'feature_cols must not contain duplicates'}), 400
 
         if optimize_for not in ('maximize', 'minimize'):
             return jsonify({'error': 'optimize_for must be either "maximize" or "minimize"'}), 400
@@ -735,7 +743,7 @@ def prescriptive():
             return jsonify({'error': f'Column {target_col} not found'}), 400
 
         # Coerce target to numeric — give a clear error if it's a text column
-        df[target_col] = pd.to_numeric(df[target_col], errors='coerce')
+        df[target_col] = pd.to_numeric(df[target_col], errors='coerce').replace([np.inf, -np.inf], np.nan)
         if df[target_col].isna().all():
             return jsonify({
                 'error': f'"{target_col}" is a text column and cannot be optimized. '
@@ -746,14 +754,15 @@ def prescriptive():
 
         # Keep only user-selected columns that actually exist AND are numeric
         if feature_cols:
-            # Try coercing user-selected cols; keep ones that become numeric
+            unknown_features = [col for col in feature_cols if col not in df.columns or col == target_col]
+            if unknown_features:
+                return jsonify({'error': f'Unknown or invalid feature columns: {unknown_features}'}), 400
             coerced = []
-            for c in feature_cols:
-                if c in df.columns and c != target_col:
-                    df[c] = pd.to_numeric(df[c], errors='coerce')
-                    if not df[c].isna().all():
-                        coerced.append(c)
-            feature_cols = coerced if coerced else numeric_cols[:8]
+            for col in feature_cols:
+                df[col] = pd.to_numeric(df[col], errors='coerce').replace([np.inf, -np.inf], np.nan)
+                if not df[col].isna().all():
+                    coerced.append(col)
+            feature_cols = coerced
         else:
             feature_cols = numeric_cols[:8]
 
@@ -832,8 +841,12 @@ def prescriptive():
 @app.route('/root-cause', methods=['POST'])
 def root_cause():
     try:
-        data = request.json
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({'error': 'Request body must be a JSON object'}), 400
         rows = data.get('rows', [])
+        if not isinstance(rows, list) or not rows or any(not isinstance(row, dict) for row in rows):
+            return jsonify({'error': 'rows must be a non-empty array of objects'}), 400
         target_col = data.get('target_col')
         segment_col = data.get('segment_col')
 
@@ -855,6 +868,8 @@ def root_cause():
 
         if target_col not in df.columns:
             return jsonify({'error': f'Column {target_col} not found'}), 400
+        if segment_col is not None and segment_col not in df.columns:
+            return jsonify({'error': f'Segment column {segment_col} not found'}), 400
 
         numeric_cols = [c for c in df.select_dtypes(include=[np.number]).columns if c != target_col]
         target_values = pd.to_numeric(df[target_col], errors='coerce').replace([np.inf, -np.inf], np.nan)
@@ -928,10 +943,18 @@ def automl():
         from sklearn.model_selection import cross_val_score, KFold, StratifiedKFold
         from sklearn.preprocessing import LabelEncoder, StandardScaler
 
-        body = request.get_json()
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({'error': 'Request body must be a JSON object'}), 400
         data = body.get('data', [])
+        if not isinstance(data, list) or not data or any(not isinstance(row, dict) for row in data):
+            return jsonify({'error': 'data must be a non-empty array of objects'}), 400
         target_col = body.get('target_col')
         feature_cols = body.get('feature_cols', [])
+        if not isinstance(feature_cols, list) or any(not isinstance(col, str) for col in feature_cols):
+            return jsonify({'error': 'feature_cols must be an array of column names'}), 400
+        if len(set(feature_cols)) != len(feature_cols):
+            return jsonify({'error': 'feature_cols must not contain duplicates'}), 400
         task_type = body.get('task_type', 'classification')
         try:
             max_workers = int(body.get('max_workers', 1))
@@ -956,7 +979,10 @@ def automl():
         if not feature_cols:
             return jsonify({'error': 'No valid feature columns provided'}), 400
 
-        df_clean = df[feature_cols + [target_col]].replace([np.inf, -np.inf], np.nan).dropna()
+        # Drop rows with missing targets, but keep missing predictors for the
+        # fold-local imputers below. Dropping all nulls here bypassed imputation.
+        df_clean = df[feature_cols + [target_col]].replace([np.inf, -np.inf], np.nan)
+        df_clean = df_clean.loc[df_clean[target_col].notna()].copy()
         if len(df_clean) < 20:
             return jsonify({'error': 'Need at least 20 rows for AutoML'}), 400
 

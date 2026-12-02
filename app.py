@@ -1916,12 +1916,24 @@ def _bin_numeric_protected(df, col, n_bins=3):
 @app.route('/bias-check', methods=['POST'])
 def bias_check():
     try:
-        body = request.get_json() or {}
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({'error': 'Request body must be a JSON object'}), 400
         rows = body.get('rows', [])
+        if not isinstance(rows, list) or not rows or any(not isinstance(row, dict) for row in rows):
+            return jsonify({'error': 'rows must be a non-empty array of objects'}), 400
         target_col = body.get('target_col', '')
         protected_col = body.get('protected_col', '')
+        if not isinstance(target_col, str) or not target_col or not isinstance(protected_col, str) or not protected_col:
+            return jsonify({'error': 'target_col and protected_col must be column names'}), 400
         feature_cols = body.get('feature_cols', [])
+        if not isinstance(feature_cols, list) or any(not isinstance(col, str) for col in feature_cols):
+            return jsonify({'error': 'feature_cols must be an array of column names'}), 400
+        if len(set(feature_cols)) != len(feature_cols):
+            return jsonify({'error': 'feature_cols must not contain duplicates'}), 400
         positive_class = body.get('positive_class', '')  # Required for multiclass targets
+        if positive_class is not None:
+            positive_class = str(positive_class)
 
         df = pd.DataFrame(rows)
         ok, err = validate_df(df, min_rows=20, context='bias_check')
@@ -1976,11 +1988,16 @@ def bias_check():
             # Binarize: positive_class → 1, everything else → 0
             y_binary_raw = (y_raw == positive_class).astype(int)
         else:
+            if positive_class and positive_class not in unique_classes:
+                return jsonify({'error': f'positive_class "{positive_class}" is not present in the target column'}), 400
             y_binary_raw = None  # Will encode below
 
         if not feature_cols:
             feature_cols = [c for c in df.columns if c not in [target_col, protected_col]]
-        feature_cols = [c for c in feature_cols if c in df.columns]
+        else:
+            invalid_features = [col for col in feature_cols if col not in df.columns or col in (target_col, protected_col)]
+            if invalid_features:
+                return jsonify({'error': f'Unknown or disallowed feature columns: {invalid_features}'}), 400
         if not feature_cols:
             return jsonify({'error': 'Need at least one feature column beyond target and protected columns'}), 400
 
@@ -1990,9 +2007,23 @@ def bias_check():
             return jsonify({'error': 'All feature columns are the protected column or target'}), 400
 
         X = df[feature_cols].copy()
-        for col in X.select_dtypes(include='object').columns:
-            X[col] = LabelEncoder().fit_transform(X[col].astype(str))
-        X = X.fillna(X.mean(numeric_only=True)).fillna(0)
+        feature_cols = [col for col in feature_cols if X[col].notna().any()]
+        if not feature_cols:
+            return jsonify({'error': 'Selected feature columns contain no usable observations'}), 400
+        X = X[feature_cols].copy()
+        categorical_cols = list(X.select_dtypes(include=['object', 'category', 'bool']).columns)
+        numeric_cols = [col for col in feature_cols if col not in categorical_cols]
+        numeric_pipeline = Pipeline(steps=[('imputer', SimpleImputer(strategy='median'))])
+        categorical_pipeline = Pipeline(steps=[
+            ('imputer', SimpleImputer(strategy='most_frequent')),
+            ('onehot', OneHotEncoder(handle_unknown='ignore', sparse_output=False, max_categories=50)),
+        ])
+        transformers = []
+        if numeric_cols:
+            transformers.append(('num', numeric_pipeline, numeric_cols))
+        if categorical_cols:
+            transformers.append(('cat', categorical_pipeline, categorical_cols))
+        preprocessor = ColumnTransformer(transformers=transformers, remainder='drop')
 
         # Determine positive class and binarize target from CLEANED data
         if y_binary_raw is not None:
@@ -2032,7 +2063,10 @@ def bias_check():
         except ValueError:
             return jsonify({'error': 'Unable to create a stratified train/test split. Add more observations to each target class.'}), 400
 
-        model = RandomForestClassifier(n_estimators=80, random_state=42)
+        model = Pipeline(steps=[
+            ('preprocessor', preprocessor),
+            ('model', RandomForestClassifier(n_estimators=80, random_state=42)),
+        ])
         model.fit(X_train, y_train)
         y_pred = model.predict(X_test)
 
@@ -2089,14 +2123,15 @@ def bias_check():
 
         # Equalized odds: max difference in TPR AND FPR across groups (only where defined)
         # If fewer than 2 groups have defined rates, the difference is undefined (None), not 0
-        if len(tprs) > 1:
+        expected_group_count = len(group_metrics)
+        if expected_group_count >= 2 and len(tprs) == expected_group_count:
             tpr_diff = round(max(tprs) - min(tprs), 4)
         else:
-            tpr_diff = None  # Undefined: cannot compare with < 2 valid rates
-        if len(fprs) > 1:
+            tpr_diff = None  # Undefined if any group has no positive outcomes
+        if expected_group_count >= 2 and len(fprs) == expected_group_count:
             fpr_diff = round(max(fprs) - min(fprs), 4)
         else:
-            fpr_diff = None  # Undefined: cannot compare with < 2 valid rates
+            fpr_diff = None  # Undefined if any group has no negative outcomes
 
         # Equalized odds is undefined if either TPR or FPR difference is undefined
         if tpr_diff is not None and fpr_diff is not None:
@@ -2122,6 +2157,8 @@ def bias_check():
             recs.append('Insufficient data: some groups have fewer than 5 observations. Results may be unreliable. Collect more data or choose a protected attribute with larger groups.')
         if all_zero_rates:
             recs.append('Degenerate result: all groups have zero positive prediction rate. Fairness metrics are undefined — no meaningful comparison can be made.')
+        if eo_diff is None and not insufficient_data and not all_zero_rates:
+            recs.append('Equalized-odds comparison is unavailable because at least one group has no positive or no negative outcomes in the evaluation split.')
         if protected_was_binned:
             recs.append(f'Protected column "{protected_col}" was auto-binned into categories because it had too many unique values ({nunique}). Review binning for appropriateness.')
         if disparate_impact is not None and disparate_impact < 0.8 and not insufficient_data and not all_zero_rates:
